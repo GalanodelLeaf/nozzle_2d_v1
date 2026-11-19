@@ -10,6 +10,7 @@ module solver_roe
     implicit none
 
     integer :: trig_conunter
+    character(len=128) :: str
     
 contains
 
@@ -70,17 +71,20 @@ contains
         ! Roe 平均声速必须由 H_ave 和 Roe 平均速度计算，不能用左右声速加权平均
         a_ave = sqrt(max((gammal - 1.0d0) * &
                 (H_ave - 0.5d0*(vx_ave**2 + vy_ave**2)), 1.0d-12))
-        ! 计算特征值，并进行熵修正（只修正1和4即可）
+        ! 计算特征值
         lambda(1) = vn_ave - a_ave
         lambda(2) = vn_ave
         lambda(3) = vn_ave
         lambda(4) = vn_ave + a_ave
-        lambda1l = vnl - al
-        lambda1r = vnr - ar
-        lambda4l = vnl + al
-        lambda4r = vnr + ar
-        call roe_entropy_fix(lambda(1), lambda1l, lambda1r, is_left=.true.)
-        call roe_entropy_fix(lambda(4), lambda4l, lambda4r, is_left=.false.)
+        ! DEBUG
+        if (x > 198 .and. x < 202 .and. mod(y, 100) == 0) then
+            write(str, '(a,1x,3(1pe12.4,1x))') "Throat left velocity lambda:", lambda(1), lambda1l, lambda1r
+            call print_info(trim(str))
+            write(str, '(a,1x,3(1pe12.4,1x))') "Throat right velocity lambda:", lambda(4), lambda4l, lambda4r
+            call print_info(trim(str))
+            write(str, '(a,1x,1(1pe12.4,1x))') "Local mach number:", vn_ave / a_ave
+            call print_info(trim(str))
+        end if
         ! 计算波强度
         alpha(1) = (Wr(4) - Wl(4) - rho_ave * a_ave * (vnr - vnl)) / (2.0 * a_ave**2)
         alpha(2) = Wr(1) - Wl(1) - (Wr(4) - Wl(4)) / a_ave**2
@@ -116,26 +120,39 @@ contains
         K(2,4) = vx_ave + a_ave * ne(1)
         K(3,4) = vy_ave + a_ave * ne(2)
         K(4,4) = H_ave + vn_ave * a_ave
-        ! 最终得到通量ohoho
-        flux = 0.5 * (Fl + Fr)
-        do i = 1, 4
-            flux = flux - 0.5 * abs(lambda(i)) * alpha(i) * K(:,i)
-        end do
+        ! 如果有跨声速情况，进行熵修正
+        lambda1l = vnl - al
+        lambda1r = vnr - ar
+        lambda4l = vnl + al
+        lambda4r = vnr + ar
+        if (lambda1l < 0 .and. lambda1r > 0) then
+            trig_conunter = trig_conunter + 1
+            call roe_entropy_fix(lambda(1), lambda1l, lambda1r, is_left=.true.)
+            flux = Fl + lambda(1) * alpha(1) * K(:,1)
+        else if (lambda4l < 0 .and. lambda4r > 0) then
+            trig_conunter = trig_conunter + 1
+            call roe_entropy_fix(lambda(4), lambda4l, lambda4r, is_left=.false.)
+            flux = Fr - lambda(4) * alpha(4) * K(:,4)
+        ! 否则按正常通量操作即可
+        else
+            flux = 0.5 * (Fl + Fr)
+            do i = 1, 4
+                flux = flux - alpha(i) * lambda(i) * K(:,i)
+            end do
+        end if
+        
     end function
 
     subroutine roe_entropy_fix(lam, laml, lamr, is_left)
         real(8), intent(inout) :: lam
         real(8), intent(in) :: laml, lamr
         logical, intent(in) :: is_left
-        if (laml < 0d0 .and. lamr > 0d0) then
-            trig_conunter = trig_conunter + 1
-            ! 左波修正
-            if (is_left) then
-                lam = laml * (lamr - lam) / (lamr - laml)
-            ! 右波修正
-            else
-                lam = lamr * (lam - laml) / (lamr - laml)
-            end if
+        ! 左波修正
+        if (is_left) then
+            lam = laml * (lamr - lam) / (lamr - laml)
+        ! 右波修正
+        else
+            lam = lamr * (lam - laml) / (lamr - laml)
         end if
     end subroutine
     
