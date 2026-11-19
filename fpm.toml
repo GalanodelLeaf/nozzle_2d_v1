@@ -1,0 +1,24 @@
+name = "nozzle_2d"
+version = "0.1.0"
+maintainer = "124909474@qq.com"
+
+[build]
+link = ["blas", "lapack"]
+
+[install]
+library = true
+
+[[executable]]
+name = "nozzle_2d_mesh"
+source-dir = "src/mesh"
+main = "mesh.f90"
+
+[[executable]]
+name = "nozzle_2d_solver"
+source-dir = "src/solver"
+main = "solver.f90"
+
+[[executable]]
+name = "sod1d"
+source-dir = "src/sod"
+main = "sod.f90"
