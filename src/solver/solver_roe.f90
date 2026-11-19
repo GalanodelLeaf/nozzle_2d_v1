@@ -8,6 +8,8 @@ module solver_roe
     use solver_bc
 
     implicit none
+
+    integer :: trig_conunter
     
 contains
 
@@ -125,7 +127,8 @@ contains
         real(8), intent(inout) :: lam
         real(8), intent(in) :: laml, lamr
         logical, intent(in) :: is_left
-        if (laml < 0 .and. lamr > 0) then
+        if (laml < 0d0 .and. lamr > 0d0) then
+            trig_conunter = trig_conunter + 1
             ! 左波修正
             if (is_left) then
                 lam = laml * (lamr - lam) / (lamr - laml)
