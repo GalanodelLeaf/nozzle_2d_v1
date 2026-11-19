@@ -11,7 +11,7 @@ program solver
     character(len=128) :: mesh_path
     character(len=128) :: output_path = "./data/output/solution.dat"
     character(len=128) :: config_path = "./data/input/solver.conf"
-    character(len=128) :: res_info, conv_log, info
+    character(len=128) :: info
     character(len=4) :: param
     integer :: n_param, i, j, x, y, counter = 0
     real(8) :: flux(4,4)
@@ -70,14 +70,14 @@ program solver
         call step_commit
 
         if (mod(counter, 10) == 0) then
-            write(info, '("Dt = ", 1pe12.4)') dt
-            call print_info(info)
-            write(res_info, '("HH entropy fix", 1x, i8, 1x, "times")') hh_trig
-            call print_info(trim(res_info))
-            write(res_info, '("H entropy fix", 1x, i8, 1x, "times")') h_trig
-            call print_info(trim(res_info))
-            write(res_info, '(a,4(1pe12.4,1x))') "res ", res
-            call print_info(trim(res_info))
+            ! write(info, '("Dt = ", 1pe12.4)') dt
+            ! call print_info(info)
+            ! write(res_info, '("HH entropy fix", 1x, i8, 1x, "times")') hh_trig
+            ! call print_info(trim(res_info))
+            ! write(res_info, '("H entropy fix", 1x, i8, 1x, "times")') h_trig
+            ! call print_info(trim(res_info))
+            write(info, '(a,4(1pe12.4,1x))') "res ", res
+            call print_info(trim(info))
         end if
 
         ! 先检查是否已经发散，避免 NaN 被当成"残差为 0 已收敛"
@@ -95,8 +95,8 @@ program solver
         end if
         if (n_conv >= n_consec) then
             converged = .true.
-            write(conv_log, '(a,1x,i5,1x,a)') "Converged after", counter, "steps"
-            call print_log(conv_log)
+            write(info, '(a,1x,i5,1x,a)') "Converged after", counter, "steps"
+            call print_log(trim(info))
             exit
         end if
     end do

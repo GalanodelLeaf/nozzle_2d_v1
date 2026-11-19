@@ -6,9 +6,6 @@ module solver_step
     use solver_general
 
     implicit none
-
-    ! real(8), parameter :: Ck = 0.5
-    integer :: max_x, max_y
     
 contains
 
@@ -43,8 +40,6 @@ contains
             ! res(i) = max(res(i), d)
             if (d > res(i)) then
                 res(i) = d
-                max_x = x
-                max_y = y
             end if
         end do
     end subroutine
@@ -77,31 +72,5 @@ contains
             end do
         end do
     end subroutine
-
-    ! subroutine step_print_max_res_pos()
-    !     character(len=64) :: info
-    !     write(info, '("max_x:", 1x, i8, 1x, "max_y:", 1x, i8)') max_x, max_y
-    !     call print_info(trim(info))
-    ! end subroutine
-
-    ! subroutine step_update_dt()
-    !     integer :: x, y, i
-    !     real(8) :: umax = 0d0, cmax = 0d0, hmin = 1d16
-    !     real(8) :: u, p, c
-    !     do x = 2, total_x-1
-    !         do y = 2, total_y-1
-    !             u = sqrt((meshes(x,y)%U(2)**2 + meshes(x,y)%U(3)**2) / meshes(x,y)%U(1)**2)
-    !             p = (meshes(x,y)%gamma - 1.0) * (meshes(x,y)%U(4) - &
-    !                 0.5 * meshes(x,y)%U(1) * (meshes(x,y)%U(2)**2 + meshes(x,y)%U(3)**2) / meshes(x,y)%U(1)**2)
-    !             c = sqrt(meshes(x,y)%gamma * p / meshes(x,y)%U(1))
-    !             umax = max(umax, u)
-    !             cmax = max(cmax, c)
-    !             do i = 1, 4
-    !                 hmin = min(hmin, meshes(x,y)%edge_len(i))
-    !             end do
-    !         end do
-    !     end do
-    !     dt = 0.5 * hmin / (umax + cmax)
-    ! end subroutine
 
 end module solver_step

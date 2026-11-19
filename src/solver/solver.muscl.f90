@@ -66,8 +66,6 @@ contains
         endif
         gradc = muscl_lsq_grad(xc, yc)
         gradn = muscl_lsq_grad(xn, yn)
-        ! midc = matmul(gradc, reshape(meshes(xc,yc)%c_to_edge(dc) * meshes(xc,yc)%ne(:,dc), shape=[2,1]))
-        ! midn = matmul(gradn, reshape(meshes(xn,yn)%c_to_edge(dn) * meshes(xn,yn)%ne(:,dn), shape=[2,1]))
         midc = matmul(gradc, reshape(meshes(xc,yc)%face_center(:,dc), shape=[2,1]))
         midn = matmul(gradn, reshape(meshes(xn,yn)%face_center(:,dn), shape=[2,1]))
         UL = meshes(xc,yc)%U + midc(:,1)
@@ -131,8 +129,6 @@ contains
             phi = 1.0
             do e = 1, 4
                 ! 该面中点的无限制重构值
-                ! uface = ucen + dot_product(grad_in(i,:), &
-                !         meshes(x,y)%c_to_edge(e) * meshes(x,y)%ne(:,e))
                 uface = ucen + dot_product(grad_in(i,:), meshes(x,y)%face_center(:,e))
                 du = uface - ucen
                 if (du > 0.0) then

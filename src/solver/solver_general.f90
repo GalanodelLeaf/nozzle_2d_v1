@@ -44,8 +44,6 @@ module solver_general
         ! 守恒量
         real(8) :: U(4)           ! U = [rho, rho*u, rho*v, E]
         real(8) :: Unew(4)
-        ! 计算控制量
-        ! real(8) :: dt             ! 局部时间步长
     end type QuadMesh
 
     ! 边索引映射到邻居的相对方向向量
