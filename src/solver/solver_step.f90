@@ -39,7 +39,7 @@ contains
         meshes(x,y)%Unew = meshes(x,y)%U + dt * sigma
         ! 残差更新
         do i = 1, 4
-            d = abs(sigma(i)) * dt / meshes(x,y)%U(i)
+            d = abs(sigma(i)) * t_ref / U_ref(i)
             ! res(i) = max(res(i), d)
             if (d > res(i)) then
                 res(i) = d
@@ -54,6 +54,26 @@ contains
         do x = 1, total_x
             do y = 1, total_y
                 meshes(x,y)%U = meshes(x,y)%Unew
+            end do
+        end do
+    end subroutine
+
+    ! 更新局部时间步长
+    subroutine step_update_dt()
+        integer :: x, y
+        real(8) :: rho, u, v, p, a, h, dt_loc
+        dt = huge(1d0)
+        do x = 1, total_x
+            do y = 1, total_y
+                rho = meshes(x,y)%U(1)
+                u   = meshes(x,y)%U(2)/rho
+                v   = meshes(x,y)%U(3)/rho
+                p   = (meshes(x,y)%gamma-1d0) * &
+                    (meshes(x,y)%U(4) - 0.5d0*rho*(u*u+v*v))
+                a   = sqrt(max(meshes(x,y)%gamma*p/rho, 1d-12))
+                h   = minval(meshes(x,y)%c_to_edge)
+                dt_loc = 0.3d0 * h / (sqrt(u*u+v*v) + a)   ! CFL=0.5
+                dt = min(dt, dt_loc)
             end do
         end do
     end subroutine

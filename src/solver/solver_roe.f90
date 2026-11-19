@@ -9,7 +9,7 @@ module solver_roe
 
     implicit none
 
-    real(8), parameter :: fix_delta = 0.1d0   ! 在[(1-fd)a, (1+fd)a]区间内触发熵修正
+    real(8), parameter :: fix_delta = 0.05d0   ! 在[(1-fd)a, (1+fd)a]区间内触发熵修正
 
     integer :: hh_trig, h_trig
     character(len=128) :: str

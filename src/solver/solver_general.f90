@@ -18,6 +18,12 @@ module solver_general
     integer, parameter :: max_steps = 10000
     integer, parameter :: n_consec = 20       ! 连续满足阈值的步数
 
+    ! 残差参考参数
+    real(8), parameter :: rho_ref = pc / (R * Tc)
+    real(8), parameter :: a_ref   = sqrt(1.4d0 * pc / rho_ref)
+    real(8), parameter :: U_ref(4) = [rho_ref, rho_ref*a_ref, rho_ref*a_ref, pc]
+    real(8), parameter :: t_ref   = 1.0d0 / a_ref                                   ! L_ref = 1 m
+
     ! 4-----3
     ! |     | edge2
     ! |     |

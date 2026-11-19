@@ -11,7 +11,7 @@ program solver
     character(len=128) :: mesh_path
     character(len=128) :: output_path = "./data/output/solution.dat"
     character(len=128) :: config_path = "./data/input/solver.conf"
-    character(len=128) :: res_info, conv_log
+    character(len=128) :: res_info, conv_log, info
     character(len=4) :: param
     integer :: n_param, i, j, x, y, counter = 0
     real(8) :: flux(4,4)
@@ -53,11 +53,10 @@ program solver
     diverged = .false.
     do while (counter < max_steps)
         res = 0
-        ! write(res_info, '("dt",1x,1pe12.4)') dt
-        ! call step_update_dt
-        ! call print_info(res_info)
         h_trig = 0
         hh_trig = 0
+        call step_update_dt
+        
         do x = 1, total_x
             do y = 1, total_y
                 flux = 0.0
@@ -70,13 +69,16 @@ program solver
         counter = counter + 1
         call step_commit
 
-        write(res_info, '("HH entropy fix", 1x, i8, 1x, "times")') hh_trig
-        call print_info(trim(res_info))
-        write(res_info, '("H entropy fix", 1x, i8, 1x, "times")') h_trig
-        call print_info(trim(res_info))
-
-        write(res_info, '(a,4(1pe12.4,1x))') "res ", res
-        call print_info(trim(res_info))
+        if (mod(counter, 10) == 0) then
+            write(info, '("Dt = ", 1pe12.4)') dt
+            call print_info(info)
+            write(res_info, '("HH entropy fix", 1x, i8, 1x, "times")') hh_trig
+            call print_info(trim(res_info))
+            write(res_info, '("H entropy fix", 1x, i8, 1x, "times")') h_trig
+            call print_info(trim(res_info))
+            write(res_info, '(a,4(1pe12.4,1x))') "res ", res
+            call print_info(trim(res_info))
+        end if
 
         ! 先检查是否已经发散，避免 NaN 被当成"残差为 0 已收敛"
         if (any(res /= res)) then
