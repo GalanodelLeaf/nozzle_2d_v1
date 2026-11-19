@@ -17,8 +17,3 @@ main = "mesh.f90"
 name = "nozzle_2d_solver"
 source-dir = "src/solver"
 main = "solver.f90"
-
-[[executable]]
-name = "sod1d"
-source-dir = "src/sod"
-main = "sod.f90"
