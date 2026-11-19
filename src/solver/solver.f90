@@ -66,7 +66,8 @@ program solver
             end do
         end do
         counter = counter + 1
-        call step_commit()
+        call step_commit
+        call step_print_max_res_pos
 
         write(res_info, '(a,4(1pe12.4,1x))') "res ", res
         call print_info(trim(res_info))

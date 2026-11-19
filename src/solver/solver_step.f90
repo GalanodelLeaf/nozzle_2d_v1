@@ -8,6 +8,7 @@ module solver_step
     implicit none
 
     ! real(8), parameter :: Ck = 0.5
+    integer :: max_x, max_y
     
 contains
 
@@ -39,7 +40,12 @@ contains
         ! 残差更新
         do i = 1, 4
             d = abs(sigma(i)) * dt
-            res(i) = max(res(i), d)
+            ! res(i) = max(res(i), d)
+            if (d > res(i)) then
+                res(i) = d
+                max_x = x
+                max_y = y
+            end if
         end do
     end subroutine
 
@@ -50,6 +56,12 @@ contains
                 meshes(x,y)%U = meshes(x,y)%Unew
             end do
         end do
+    end subroutine
+
+    subroutine step_print_max_res_pos()
+        character(len=64) :: info
+        write(info, '("max_x:", 1x, i8, 1x, "max_y:", 1x, i8)') max_x, max_y
+        call print_info(trim(info))
     end subroutine
 
     ! subroutine step_update_dt()
