@@ -40,10 +40,12 @@ program sod1d
     integer :: dens_mode = ROE_DENSITY_PROJECT
     integer :: ent_mode = ENTROPY_PROJECT
     integer :: time_mode = 3           ! 1 = 前向 Euler，3 = SSP-RK3
+    real(8) :: trans_p_ratio = 0.1d0   ! transonic 算例的下游/上游压力比
     logical :: selftest = .false.
     logical :: quiet = .false.
     character(len=256) :: outdir = "data/output/sod"
     character(len=64) :: tag = ""
+    character(len=32) :: case_name = "sod"   ! sod | transonic
 
     ! ---------------- 物理量与网格 ----------------
     real(8) :: gam
@@ -60,6 +62,7 @@ program sod1d
     real(8), allocatable :: grad(:, :)
     real(8), allocatable :: face_flux(:, :)
     real(8), allocatable :: rho_ex(:), u_ex(:), p_ex(:), e_ex(:)
+    real(8), allocatable :: rho_num(:), u_num(:), p_num(:)
 
     ! ---------------- 时间推进与统计 ----------------
     real(8) :: t, dt
@@ -71,10 +74,8 @@ program sod1d
     integer :: ios
 
     gam = gam_default
-    wl = prim(1.0d0, 0.0d0, 1.0d0)
-    wr = prim(0.125d0, 0.0d0, 0.1d0)
-
     call parse_args()
+    call setup_case()
 
     if (selftest) then
         call run_selftest()
@@ -91,6 +92,7 @@ program sod1d
     allocate(K1(3, 1 - ng:n + ng), K2(3, 1 - ng:n + ng), K3(3, 1 - ng:n + ng))
     allocate(grad(3, 1 - ng:n + ng), face_flux(3, 0:n))
     allocate(rho_ex(n), u_ex(n), p_ex(n), e_ex(n))
+    allocate(rho_num(n), u_num(n), p_num(n))
     grad = 0.0d0
 
     do i_grid = 1 - ng, n + ng
@@ -134,14 +136,15 @@ program sod1d
         time_name = "rk3"
     end if
     if (len_trim(tag) == 0) then
-        write(tag, '("sod_n",i0,"_o",i0,"_",a,"_",a,"_",a,"_",a)') &
-            n, order, trim(lim_name), trim(dens_name), trim(ent_name), trim(time_name)
+        write(tag, '(a,"_n",i0,"_o",i0,"_",a,"_",a,"_",a,"_",a)') &
+            trim(case_name), n, order, trim(lim_name), trim(dens_name), trim(ent_name), trim(time_name)
     end if
 
     if (.not. quiet) then
         write(*, '(a)') ""
         call sod_log("==================================================")
-        call sod_log("Sod shock tube: Roe flux + MUSCL reconstruction")
+        call sod_log("1D Riemann test: Roe flux + MUSCL reconstruction")
+        write(*, '(a,a)') "  case           = ", trim(case_name)
         write(*, '(a,i0)') "  cells n        = ", n
         write(*, '(a,f10.4)') "  final time     = ", t_end
         write(*, '(a,f8.3)') "  CFL            = ", cfl
@@ -154,6 +157,7 @@ program sod1d
     end if
 
     ! ---------------- 时间推进 ----------------
+    call roe_reset_diagnostics()
     t = 0.0d0
     step = 0
     do while (t < t_end - 1.0d-14)
@@ -236,6 +240,9 @@ contains
                 call next_value(iarg, narg, val)
                 read(val, *, iostat=ios2) n
                 if (ios2 /= 0) call fatal("invalid value for --n: "//trim(val))
+            case ("--case")
+                call next_value(iarg, narg, val)
+                case_name = trim(val)
             case ("--t")
                 call next_value(iarg, narg, val)
                 read(val, *, iostat=ios2) t_end
@@ -244,6 +251,10 @@ contains
                 call next_value(iarg, narg, val)
                 read(val, *, iostat=ios2) cfl
                 if (ios2 /= 0) call fatal("invalid value for --cfl: "//trim(val))
+            case ("--p-ratio")
+                call next_value(iarg, narg, val)
+                read(val, *, iostat=ios2) trans_p_ratio
+                if (ios2 /= 0) call fatal("invalid value for --p-ratio: "//trim(val))
             case ("--order")
                 call next_value(iarg, narg, val)
                 read(val, *, iostat=ios2) order
@@ -295,6 +306,38 @@ contains
         if (t_end <= 0.0d0) call fatal("--t must be positive")
     end subroutine
 
+    ! 根据 --case 设置左右初始状态
+    subroutine setup_case()
+        real(8) :: p_ratio, rho_r, a_l, a_r, u_r
+
+        select case (trim(case_name))
+        case ("sod")
+            ! 标准 Sod：左高压静止，右低压静止
+            wl = prim(1.0d0, 0.0d0, 1.0d0)
+            wr = prim(0.125d0, 0.0d0, 0.1d0)
+        case ("transonic")
+            ! 纯左行跨声速稀疏波：左右状态在同一条等熵线上，
+            ! 右状态是稀疏波扇的下游（尾部）状态，满足 u_R - a_R > 0。
+            ! 这样 u-a 在扇区内由负变正，Roe 熵修正条件
+            ! lambda_L < 0 < lambda_R 会被真正触发。
+            wl = prim(1.0d0, 0.0d0, 1.0d0)
+            if (trans_p_ratio <= 0.0d0 .or. trans_p_ratio >= 1.0d0) then
+                call fatal("--p-ratio must be in (0,1) for the transonic case")
+            end if
+            p_ratio = trans_p_ratio
+            rho_r = wl%rho * p_ratio**(1.0d0 / gam)
+            a_l = sound_speed(wl, gam)
+            a_r = sqrt(gam * p_ratio * wl%p / rho_r)
+            u_r = wl%u + 2.0d0 * (a_l - a_r) / (gam - 1.0d0)
+            wr = prim(rho_r, u_r, p_ratio * wl%p)
+            if (u_r - a_r <= 0.0d0) then
+                call fatal("transonic case: right state is not supersonic")
+            end if
+        case default
+            call fatal("unknown case: "//trim(case_name)//" (use sod or transonic)")
+        end select
+    end subroutine
+
     subroutine next_value(iarg, narg, val)
         integer, intent(inout) :: iarg
         integer, intent(in) :: narg
@@ -315,8 +358,10 @@ contains
         write(*, '(a)') "Usage: sod1d [options]"
         write(*, '(a)') ""
         write(*, '(a)') "  --n <int>              number of cells (default 200)"
+        write(*, '(a)') "  --case <name>          sod | transonic (default sod)"
         write(*, '(a)') "  --t <real>             final time (default 0.2)"
         write(*, '(a)') "  --cfl <real>           CFL number (default 0.4)"
+        write(*, '(a)') "  --p-ratio <real>       transonic case pressure ratio pR/pL (default 0.1)"
         write(*, '(a)') "  --order <1|2>          spatial order (default 2)"
         write(*, '(a)') "  --no-limiter           disable Barth-Jespersen limiter"
         write(*, '(a)') "  --roe-density <mode>   project | standard (default project)"
@@ -437,7 +482,9 @@ contains
         real(8) :: mass0, mass1, mom0, mom1, en0, en1
         real(8) :: mass_rel, mom_abs, en_rel
         real(8) :: x, w_ex
-        integer :: i, k, m, u_file
+        real(8) :: x_sonic, w_sonic, rho_s, u_s, p_s, rho_s_ex, u_s_ex, p_s_ex
+        real(8) :: l1_sonic, entropy_err_sonic, s_num, s_ex
+        integer :: i, k, m, u_file, i_sonic
 
         ! ---- 误差范数 ----
         do k = 1, 3
@@ -449,6 +496,9 @@ contains
             call cons_to_prim(U(:, i), gam, ps_state)
             q_num = [ps_state%rho, ps_state%u, ps_state%p]
             q_ex = [rho_ex(i), u_ex(i), p_ex(i)]
+            rho_num(i) = ps_state%rho
+            u_num(i) = ps_state%u
+            p_num(i) = ps_state%p
             do k = 1, 3
                 diff = q_num(k) - q_ex(k)
                 l1(k) = l1(k) + abs(diff) * dx
@@ -457,6 +507,36 @@ contains
             end do
         end do
         l2 = sqrt(l2)
+
+        ! ---- 声速点（x=0.5）附近的诊断：跨声速稀疏波算例的核心指标 ----
+        x_sonic = x_diaphragm
+        i_sonic = 1
+        do i = 1, n - 1
+            if (xc(i) <= x_sonic .and. xc(i + 1) >= x_sonic) then
+                i_sonic = i
+                exit
+            end if
+        end do
+        w_sonic = (x_sonic - xc(i_sonic)) / dx
+        rho_s = (1.0d0 - w_sonic) * rho_num(i_sonic) + w_sonic * rho_num(i_sonic + 1)
+        u_s = (1.0d0 - w_sonic) * u_num(i_sonic) + w_sonic * u_num(i_sonic + 1)
+        p_s = (1.0d0 - w_sonic) * p_num(i_sonic) + w_sonic * p_num(i_sonic + 1)
+
+        call exact_sample(x_sonic, t_end, wl, wr, gam, ps, us, ps_state)
+        rho_s_ex = ps_state%rho
+        u_s_ex = ps_state%u
+        p_s_ex = ps_state%p
+
+        l1_sonic = 0.0d0
+        entropy_err_sonic = 0.0d0
+        do i = 1, n
+            if (abs(xc(i) - x_sonic) <= 0.05d0) then
+                l1_sonic = l1_sonic + abs(rho_num(i) - rho_ex(i)) * dx
+                s_num = p_num(i) / rho_num(i)**gam
+                s_ex = p_ex(i) / rho_ex(i)**gam
+                entropy_err_sonic = max(entropy_err_sonic, abs(s_num - s_ex))
+            end if
+        end do
 
         ! ---- 总变差 ----
         tv_num = 0.0d0
@@ -545,9 +625,11 @@ contains
         write(u_file, '(a,a)') "limiter=", trim(lim_name)
         write(u_file, '(a,a)') "roe_density=", trim(dens_name)
         write(u_file, '(a,a)') "entropy=", trim(ent_name)
+        write(u_file, '(a,a)') "case=", trim(case_name)
         write(u_file, '(a,a)') "time=", trim(time_name)
         write(u_file, '(a,i0)') "steps=", step
         write(u_file, '(a,i0)') "positivity_fallbacks=", n_fallback
+        write(u_file, '(a,i0)') "entropy_fix_count=", roe_entropy_fix_count()
         write(u_file, '(a,es24.15)') "l1_rho=", l1(1)
         write(u_file, '(a,es24.15)') "l1_u=", l1(2)
         write(u_file, '(a,es24.15)') "l1_p=", l1(3)
@@ -568,6 +650,16 @@ contains
         write(u_file, '(a,es24.15)') "energy_rel_error=", en_rel
         write(u_file, '(a,es24.15)') "p_star=", ps
         write(u_file, '(a,es24.15)') "u_star=", us
+        write(u_file, '(a,es24.15)') "sonic_x=", x_sonic
+        write(u_file, '(a,es24.15)') "sonic_rho_num=", rho_s
+        write(u_file, '(a,es24.15)') "sonic_rho_exact=", rho_s_ex
+        write(u_file, '(a,es24.15)') "sonic_u_num=", u_s
+        write(u_file, '(a,es24.15)') "sonic_u_exact=", u_s_ex
+        write(u_file, '(a,es24.15)') "sonic_p_num=", p_s
+        write(u_file, '(a,es24.15)') "sonic_p_exact=", p_s_ex
+        write(u_file, '(a,es24.15)') "sonic_rho_abs_error=", abs(rho_s - rho_s_ex)
+        write(u_file, '(a,es24.15)') "l1_rho_sonic=", l1_sonic
+        write(u_file, '(a,es24.15)') "max_entropy_error_sonic=", entropy_err_sonic
         close(u_file)
 
         if (.not. quiet) then
@@ -580,6 +672,11 @@ contains
                 ", exact TV = ", tv_ex
             write(*, '(a,es10.3,a,es10.3)') "  mass rel err = ", mass_rel, ", energy rel err = ", en_rel
             write(*, '(a,i0)') "  positivity fallbacks = ", n_fallback
+            write(*, '(a,i0)') "  entropy fix triggered = ", roe_entropy_fix_count()
+            write(*, '(a,es10.3,a,es10.3,a,es10.3)') "  sonic |err| rho/u/p = ", &
+                abs(rho_s - rho_s_ex), " / ", abs(u_s - u_s_ex), " / ", abs(p_s - p_s_ex)
+            write(*, '(a,es10.3,a,es10.3)') "  L1(rho) near sonic = ", l1_sonic, &
+                ", max |s-s_ex| = ", entropy_err_sonic
             write(*, '(a,a)') "  output = ", trim(path)
         end if
     end subroutine

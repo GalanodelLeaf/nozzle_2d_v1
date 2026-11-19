@@ -25,7 +25,18 @@ module sod_roe
     integer, parameter :: ENTROPY_PROJECT = 1
     integer, parameter :: ENTROPY_HARTEN = 2
 
+    ! 诊断计数：整个计算过程中声波熵修正被触发的次数
+    integer :: entropy_fix_count = 0
+
 contains
+
+    subroutine roe_reset_diagnostics()
+        entropy_fix_count = 0
+    end subroutine
+
+    integer function roe_entropy_fix_count() result(n)
+        n = entropy_fix_count
+    end function
 
     ! 物理通量 F(U)
     pure subroutine physical_flux(U, gam, F)
@@ -85,9 +96,11 @@ contains
             l3r = wr%u + ar
             if (l1l < 0.0d0 .and. l1r > 0.0d0) then
                 lam(1) = l1l * (l1r - lam(1)) / (l1r - l1l)
+                entropy_fix_count = entropy_fix_count + 1
             end if
             if (l3l < 0.0d0 .and. l3r > 0.0d0) then
                 lam(3) = l3r * (lam(3) - l3l) / (l3r - l3l)
+                entropy_fix_count = entropy_fix_count + 1
             end if
         case (ENTROPY_HARTEN)
             ! Harten 熵修正：|lambda| < delta 时用抛物线抹平
@@ -95,6 +108,7 @@ contains
             do k = 1, 3, 2
                 if (abs(lam(k)) < delta) then
                     lam(k) = 0.5d0 * (lam(k)**2 / delta + delta)
+                    entropy_fix_count = entropy_fix_count + 1
                 end if
             end do
         case default
