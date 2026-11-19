@@ -9,7 +9,9 @@ module solver_roe
 
     implicit none
 
-    integer :: trig_conunter
+    real(8), parameter :: fix_delta = 0.1d0   ! 在[(1-fd)a, (1+fd)a]区间内触发熵修正
+
+    integer :: hh_trig, h_trig
     character(len=128) :: str
     
 contains
@@ -76,15 +78,6 @@ contains
         lambda(2) = vn_ave
         lambda(3) = vn_ave
         lambda(4) = vn_ave + a_ave
-        ! DEBUG
-        if (x > 198 .and. x < 202 .and. mod(y, 100) == 0) then
-            write(str, '(a,1x,3(1pe12.4,1x))') "Throat left velocity lambda:", lambda(1), lambda1l, lambda1r
-            call print_info(trim(str))
-            write(str, '(a,1x,3(1pe12.4,1x))') "Throat right velocity lambda:", lambda(4), lambda4l, lambda4r
-            call print_info(trim(str))
-            write(str, '(a,1x,1(1pe12.4,1x))') "Local mach number:", vn_ave / a_ave
-            call print_info(trim(str))
-        end if
         ! 计算波强度
         alpha(1) = (Wr(4) - Wl(4) - rho_ave * a_ave * (vnr - vnl)) / (2.0 * a_ave**2)
         alpha(2) = Wr(1) - Wl(1) - (Wr(4) - Wl(4)) / a_ave**2
@@ -125,34 +118,36 @@ contains
         lambda1r = vnr - ar
         lambda4l = vnl + al
         lambda4r = vnr + ar
-        if (lambda1l < 0 .and. lambda1r > 0) then
-            trig_conunter = trig_conunter + 1
-            call roe_entropy_fix(lambda(1), lambda1l, lambda1r, is_left=.true.)
-            flux = Fl + lambda(1) * alpha(1) * K(:,1)
-        else if (lambda4l < 0 .and. lambda4r > 0) then
-            trig_conunter = trig_conunter + 1
-            call roe_entropy_fix(lambda(4), lambda4l, lambda4r, is_left=.false.)
-            flux = Fr - lambda(4) * alpha(4) * K(:,4)
-        ! 否则按正常通量操作即可
-        else
-            flux = 0.5 * (Fl + Fr)
-            do i = 1, 4
-                flux = flux - alpha(i) * lambda(i) * K(:,i)
-            end do
-        end if
+        call roe_entropy_fix(lambda(1), lambda1l, lambda1r, al, ar, is_left=.true.)
+        call roe_entropy_fix(lambda(4), lambda4l, lambda4r, al, ar, is_left=.false.)
+
+        flux = 0.5 * (Fl + Fr)
+        do i = 1, 4
+            flux = flux - 0.5 * abs(lambda(i)) * alpha(i) * K(:,i)
+        end do
         
     end function
 
-    subroutine roe_entropy_fix(lam, laml, lamr, is_left)
+    subroutine roe_entropy_fix(lam, laml, lamr, al, ar, is_left)
         real(8), intent(inout) :: lam
-        real(8), intent(in) :: laml, lamr
+        real(8), intent(in) :: laml, lamr, al, ar
         logical, intent(in) :: is_left
-        ! 左波修正
-        if (is_left) then
-            lam = laml * (lamr - lam) / (lamr - laml)
-        ! 右波修正
-        else
-            lam = lamr * (lam - laml) / (lamr - laml)
+        real(8) :: delta
+        delta = fix_delta * max(al,ar)
+        ! Harten-Hyman型，需要真正在该面上实现跨声速
+        if (laml < 0 .and. lamr > 0) then
+            ! 左波修正
+            if (is_left) then
+                lam = laml * (lamr - lam) / (lamr - laml)
+            ! 右波修正
+            else
+                lam = lamr * (lam - laml) / (lamr - laml)
+            end if
+            hh_trig = hh_trig + 1
+        ! Harten型，即使左右都在声速同侧也有耗散作用
+        else if (abs(lam) < delta) then
+            lam = sign(0.5d0 * (lam*lam/delta + delta), lam)
+            h_trig = h_trig + 1
         end if
     end subroutine
     

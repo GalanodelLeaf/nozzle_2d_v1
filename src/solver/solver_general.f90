@@ -13,7 +13,7 @@ module solver_general
     real(8), parameter :: Ta = 300
 
     ! 计算控制参数
-    real(8) :: dt = 1d-8
+    real(8) :: dt = 1d-10
     real(8), parameter :: eps_abs = 1d-4
     integer, parameter :: max_steps = 10000
     integer, parameter :: n_consec = 20       ! 连续满足阈值的步数

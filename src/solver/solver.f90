@@ -56,7 +56,8 @@ program solver
         ! write(res_info, '("dt",1x,1pe12.4)') dt
         ! call step_update_dt
         ! call print_info(res_info)
-        trig_conunter = 0
+        h_trig = 0
+        hh_trig = 0
         do x = 1, total_x
             do y = 1, total_y
                 flux = 0.0
@@ -68,9 +69,10 @@ program solver
         end do
         counter = counter + 1
         call step_commit
-        call step_print_max_res_pos
 
-        write(res_info, '("Entropy fix triggered", 1x, i8, 1x, "times")') trig_conunter
+        write(res_info, '("HH entropy fix", 1x, i8, 1x, "times")') hh_trig
+        call print_info(trim(res_info))
+        write(res_info, '("H entropy fix", 1x, i8, 1x, "times")') h_trig
         call print_info(trim(res_info))
 
         write(res_info, '(a,4(1pe12.4,1x))') "res ", res

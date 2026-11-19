@@ -39,7 +39,7 @@ contains
         meshes(x,y)%Unew = meshes(x,y)%U + dt * sigma
         ! 残差更新
         do i = 1, 4
-            d = abs(sigma(i)) * dt
+            d = abs(sigma(i)) * dt / meshes(x,y)%U(i)
             ! res(i) = max(res(i), d)
             if (d > res(i)) then
                 res(i) = d
@@ -58,11 +58,11 @@ contains
         end do
     end subroutine
 
-    subroutine step_print_max_res_pos()
-        character(len=64) :: info
-        write(info, '("max_x:", 1x, i8, 1x, "max_y:", 1x, i8)') max_x, max_y
-        call print_info(trim(info))
-    end subroutine
+    ! subroutine step_print_max_res_pos()
+    !     character(len=64) :: info
+    !     write(info, '("max_x:", 1x, i8, 1x, "max_y:", 1x, i8)') max_x, max_y
+    !     call print_info(trim(info))
+    ! end subroutine
 
     ! subroutine step_update_dt()
     !     integer :: x, y, i
