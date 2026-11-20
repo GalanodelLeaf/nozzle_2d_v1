@@ -6,6 +6,8 @@ module solver_step
     use solver_general
 
     implicit none
+
+    real(8), parameter :: cfl = 0.5d0
     
 contains
 
@@ -35,13 +37,12 @@ contains
         ! 前向欧拉法显式时间推进
         meshes(x,y)%Unew = meshes(x,y)%U + dt * sigma
         ! 残差更新
-        do i = 1, 4
-            d = abs(sigma(i)) * t_ref / U_ref(i)
-            ! res(i) = max(res(i), d)
-            if (d > res(i)) then
-                res(i) = d
-            end if
-        end do
+        if (x > 1 .and. x < total_x .and. y > 1 .and. y < total_y) then
+            do i = 1, 4
+                d = abs(sigma(i)) * t_ref / U_ref(i)
+                res(i) = max(res(i), d)
+            end do
+        end if
     end subroutine
 
     subroutine step_commit()
@@ -67,7 +68,7 @@ contains
                     (meshes(x,y)%U(4) - 0.5d0*rho*(u*u+v*v))
                 a   = sqrt(max(meshes(x,y)%gamma*p/rho, 1d-12))
                 h   = minval(meshes(x,y)%c_to_edge)
-                dt_loc = 0.3d0 * h / (sqrt(u*u+v*v) + a)   ! CFL=0.5
+                dt_loc = cfl * h / (sqrt(u*u+v*v) + a)
                 dt = min(dt, dt_loc)
             end do
         end do

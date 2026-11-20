@@ -53,8 +53,6 @@ program solver
     diverged = .false.
     do while (counter < max_steps)
         res = 0
-        h_trig = 0
-        hh_trig = 0
         call step_update_dt
         
         do x = 1, total_x
@@ -70,6 +68,8 @@ program solver
         call step_commit
 
         if (mod(counter, 10) == 0) then
+            write(info, '(a,1x,i8)') "steps", counter
+            call print_info(info)
             ! write(info, '("Dt = ", 1pe12.4)') dt
             ! call print_info(info)
             ! write(res_info, '("HH entropy fix", 1x, i8, 1x, "times")') hh_trig
