@@ -15,8 +15,6 @@ contains
         real(8), allocatable :: Mx(:), p1(:), T1(:), rho1(:), u1(:), dudx(:)
         real(8) :: gam, Rstar, ar, M, p, rho, v, cs
         real(8) :: coefA, coefB, K, rr, entropy, lo, hi, mid
-        logical, parameter :: use_wall_tangent = .true.
-        logical, parameter :: use_radial_equilibrium = .false.
         character(len=160) :: msg
 
         gam = 1.4d0
@@ -110,7 +108,7 @@ contains
 
             do y = 1, total_y
                 rr = meshes(x,y)%center(2)
-                if (use_radial_equilibrium) then
+                if (init_radial_equilibrium) then
                     ! dp/dr = -rho*K*r  =>  p = p1 - 0.5*rho*K*r^2
                     p = p1(x) - 0.5d0 * rho1(x) * K * rr*rr
                     p = max(p, 0.05d0*p1(x))
@@ -119,7 +117,7 @@ contains
                     p = p1(x)
                     rho = rho1(x)
                 end if
-                if (use_wall_tangent) then
+                if (init_wall_tangent) then
                     v = u1(x) * (rr/Rwall(x)) * dRdx(x)
                 else
                     v = 0.0d0

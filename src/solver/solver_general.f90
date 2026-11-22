@@ -9,14 +9,18 @@ module solver_general
     real(8), parameter :: R = 284.0
     real(8), parameter :: pc = 2e6
     real(8), parameter :: Tc = 3000
-    real(8), parameter :: pa = 1e5
+    real(8) :: pa = 1e5              ! 出口环境压力，可由 solver.conf 覆盖
     real(8), parameter :: Ta = 300
 
-    ! 计算控制参数
-    ! real(8) :: dt = 1d-10
-    real(8), parameter :: eps_abs = 1d-4
-    integer, parameter :: max_steps = 10000
+    ! 计算控制参数（可由 data/input/solver.conf 覆盖）
+    real(8) :: eps_abs = 1d-4
+    integer :: max_steps = 10000
     integer, parameter :: n_consec = 20       ! 连续满足阈值的步数
+    real(8) :: cfl = 0.5d0
+
+    ! 初始场选项（黏性算例建议关闭壁面切向速度、开启径向平衡）
+    logical :: init_wall_tangent = .true.
+    logical :: init_radial_equilibrium = .false.
 
     ! 残差参考参数
     real(8), parameter :: rho_ref = pc / (R * Tc)
@@ -56,6 +60,12 @@ module solver_general
     ! 全局的网格数据结构，关键
     type(QuadMesh), target, allocatable :: meshes(:,:)
     integer :: total_x, total_y
+    ! 最大残差所在单元，便于诊断（分量, x/y）
+    integer :: res_pos(4,2) = 0
+    ! 全局 L2 残差与内点数
+    real(8) :: res_l2(4) = 0.0d0
+    integer :: res_count = 0
+    character(len=8) :: conv_norm = 'max'   ! max 或 l2
     
 contains
 
@@ -179,6 +189,31 @@ contains
                                              meshes(x,y)%U(3), meshes(x,y)%U(4)
             end do
         end do
+    end subroutine
+
+    ! 输出便于后处理的原始量 CSV
+    subroutine save_flow_csv(path)
+        character(len=*), intent(in) :: path
+        integer :: x, y
+        real(8) :: rho, u, v, p, T, E, a
+        call print_log("Flow CSV saved: "//trim(path))
+        open(14, file=path, status='replace', action='write')
+        write(14, '(a)') "x,r,rho,u,v,p,T,mach"
+        do y = 1, total_y
+            do x = 1, total_x
+                rho = meshes(x,y)%U(1)
+                u = meshes(x,y)%U(2) / rho
+                v = meshes(x,y)%U(3) / rho
+                E = meshes(x,y)%U(4)
+                p = (meshes(x,y)%gamma - 1.0d0) * (E - 0.5d0*rho*(u*u + v*v))
+                T = p / (rho * R)
+                a = sqrt(max(meshes(x,y)%gamma * p / rho, 1.0d-30))
+                write(14, '(1pe18.10,a,1pe18.10,a,1pe18.10,a,1pe18.10,a,1pe18.10,a,1pe18.10,a,1pe18.10,a,1pe18.10)') &
+                    meshes(x,y)%center(1), ",", meshes(x,y)%center(2), ",", &
+                    rho, ",", u, ",", v, ",", p, ",", T, ",", sqrt(u*u + v*v) / a
+            end do
+        end do
+        close(14)
     end subroutine
 
     ! 守恒量反解基本量

@@ -4,11 +4,10 @@
 module solver_step
 
     use solver_general
+    use solver_visc
 
     implicit none
 
-    real(8), parameter :: cfl = 0.5d0
-    
 contains
 
     ! +----------+
@@ -34,13 +33,21 @@ contains
         ! 压力的几何源项修正
         sigma(3) = sigma(3) + (meshes(x,y)%gamma - 1d0) * (meshes(x,y)%U(4) - 0.5 * &
                               (meshes(x,y)%U(2)**2 + meshes(x,y)%U(3)**2) / meshes(x,y)%U(1)) / meshes(x,y)%center(2)
+        ! 黏性项的轴对称几何源项 -tau_theta_theta/r
+        if (visc_model /= VISC_OFF) sigma = sigma + visc_source(x, y)
         ! 前向欧拉法显式时间推进
         meshes(x,y)%Unew = meshes(x,y)%U + meshes(x,y)%dt_loc * sigma
         ! 残差更新
         if (x > 1 .and. x < total_x .and. y > 1 .and. y < total_y) then
+            res_count = res_count + 1
             do i = 1, 4
                 d = abs(sigma(i)) * t_ref / U_ref(i)
-                res(i) = max(res(i), d)
+                res_l2(i) = res_l2(i) + d*d
+                if (d > res(i)) then
+                    res(i) = d
+                    res_pos(i,1) = x
+                    res_pos(i,2) = y
+                end if
             end do
         end if
     end subroutine
@@ -57,7 +64,7 @@ contains
     ! 更新局部时间步长
     subroutine step_update_dt()
         integer :: x, y
-        real(8) :: rho, u, v, p, a, h, dt_loc
+        real(8) :: rho, u, v, p, a, h, dt_loc, nu_eff
         ! dt = huge(1d0)
         do x = 1, total_x
             do y = 1, total_y
@@ -68,7 +75,13 @@ contains
                     (meshes(x,y)%U(4) - 0.5d0*rho*(u*u+v*v))
                 a   = sqrt(max(meshes(x,y)%gamma*p/rho, 1d-12))
                 h   = minval(meshes(x,y)%c_to_edge)
-                dt_loc = cfl * h / (sqrt(u*u+v*v) + a)
+                if (visc_model /= VISC_OFF) then
+                    ! 对流通量与扩散通量的联合稳定条件
+                    nu_eff = visc_diffusivity(x, y)
+                    dt_loc = cfl / ((sqrt(u*u+v*v) + a)/h + 2.0d0*nu_eff/(h*h))
+                else
+                    dt_loc = cfl * h / (sqrt(u*u+v*v) + a)
+                end if
                 ! dt = min(dt, dt_loc)
                 meshes(x,y)%dt_loc = dt_loc
             end do
