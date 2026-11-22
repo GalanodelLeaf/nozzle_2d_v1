@@ -16,13 +16,13 @@ for x in x_c:
     y = 1.0 + 1.0 * t**2
     y_c.append(y)
 
-# 扩张段：x 从 0 到 12 等间隔，跳过喉部点避免出现重合点
-n_d = 400
-x_d = [12.0 / n_d + i * 12.0 / (n_d - 1) for i in range(n_d)]
+# 扩张段：x 从 0 到 6 等间隔，跳过喉部点避免出现重合点
+n_d = 200
+x_d = [6.0 / n_d + i * 6.0 / (n_d - 1) for i in range(n_d)]
 y_d = []
 for x in x_d:
-    s = x / 12.0          # x=0 -> s=0, x=12 -> s=1
-    y = 1.0 + 2.875 * s**2
+    s = x / 6.0
+    y = 1.0 + 2.5 * s**2
     y_d.append(y)
 
 # 写入 CSV
