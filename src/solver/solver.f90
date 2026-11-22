@@ -67,7 +67,7 @@ program solver
         counter = counter + 1
         call step_commit
 
-        if (mod(counter, 10) == 0) then
+        if (mod(counter, 100) == 0) then
             write(info, '(a,1x,i8)') "steps", counter
             call print_info(info)
             ! write(info, '("Dt = ", 1pe12.4)') dt

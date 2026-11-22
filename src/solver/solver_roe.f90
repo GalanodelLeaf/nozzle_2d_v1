@@ -33,6 +33,7 @@ contains
         real(8) :: Fl(4), Fr(4)
         real(8) :: Wl(5), Wr(5)                                ! 基本物理量 W =[rho, u, v, p, E]
         real(8) :: ne(2), nt(2)                                ! 单位外法、切向量
+        real(8) :: sql, sqr
         integer :: i, nx, ny
         nx = x + nb(1,e)
         ny = y + nb(2,e)
@@ -63,13 +64,14 @@ contains
         al = sqrt(max((gammal - 1.0) * (Hl - 0.5 * (Wl(2)**2 + Wl(3)**2)), 1.0e-12))
         ar = sqrt(max((gammar - 1.0) * (Hr - 0.5 * (Wr(2)**2 + Wr(3)**2)), 1.0e-12))
         ! 计算Roe平均值
-        rho_ave = sqrt(Wl(1) * Wr(1))
-        ! rho_ave = ((sqrt(Wl(1)) + sqrt(Wr(1))) / 2d0 ) ** 2
-        vn_ave = (vnl * sqrt(Wl(1)) + vnr * sqrt(Wr(1))) / (sqrt(Wl(1)) + sqrt(Wr(1)))
-        vt_ave = (vtl * sqrt(Wl(1)) + vtr * sqrt(Wr(1))) / (sqrt(Wl(1)) + sqrt(Wr(1)))
-        H_ave = (Hl * sqrt(Wl(1)) + Hr * sqrt(Wr(1))) / (sqrt(Wl(1)) + sqrt(Wr(1)))
-        vx_ave = (Wl(2) * sqrt(Wl(1)) + Wr(2) * sqrt(Wr(1))) / (sqrt(Wl(1)) + sqrt(Wr(1)))
-        vy_ave = (Wl(3) * sqrt(Wl(1)) + Wr(3) * sqrt(Wr(1))) / (sqrt(Wl(1)) + sqrt(Wr(1)))
+        sql = sqrt(Wl(1))
+        sqr = sqrt(Wr(1))
+        rho_ave = sql * sqr
+        vn_ave = (vnl * sql + vnr * sqr) / (sql + sqr)
+        vt_ave = (vtl * sql + vtr * sqr) / (sql + sqr)
+        H_ave = (Hl * sql + Hr * sqr) / (sql + sqr)
+        vx_ave = (Wl(2) * sql + Wr(2) * sqr) / (sql + sqr)
+        vy_ave = (Wl(3) * sql + Wr(3) * sqr) / (sql + sqr)
         ! Roe 平均声速必须由 H_ave 和 Roe 平均速度计算，不能用左右声速加权平均
         a_ave = sqrt(max((gammal - 1.0d0) * &
                 (H_ave - 0.5d0*(vx_ave**2 + vy_ave**2)), 1.0d-12))
