@@ -1,15 +1,27 @@
 ! ============================================================
-! LU-SGS 隐式时间推进模块
+! LU-SGS 隐式时间推进模块（含黏性）
 ! 求解: (V/dt + D + L + U) dU = -R_int
+!
+!   R_int = Σ_e S_e (F_inv - F_visc) - V (s_inv + s_visc)
+!   D     = V/dt + Σ_e [ 0.5*S_e*λ_e (内部) / S_e*λ_e (边界) + S_e*ν_eff/dn ]
+!   邻块  = 0.5*S_e*(A_j·n - λ_e I) - S_e*ν_eff/dn * I
+!
+! 黏性部分用标量扩散近似（薄黏性雅可比）：
+!   ν_eff = max(4/3, γ/Pr) * μ/ρ
+! 残差中的黏性通量仍用 solver_visc 的完整中心差分通量，
+! 因此稳态解是完整的 Navier-Stokes 解，LU-SGS 只影响收敛速度。
 ! ============================================================
 module solver_lusgs
 
     use solver_general
     use solver_roe
+    use solver_visc
 
     implicit none
 
     real(8), allocatable :: lusgs_spec(:,:,:)   ! 面谱半径 (4, total_x, total_y)
+    real(8), allocatable :: lusgs_visc(:,:,:)   ! 面黏性系数 S*nu_eff/dn (4, total_x, total_y)
+    real(8), allocatable :: lusgs_nu(:,:)       ! 单元 nu_eff = max(4/3,gamma/Pr)*mu/rho
     real(8), allocatable :: lusgs_diag(:,:)     ! 标量对角 (total_x, total_y)
     real(8), allocatable :: lusgs_res(:,:,:)    ! 积分残差 (4, total_x, total_y)
     real(8), allocatable :: lusgs_du(:,:,:)     ! 修正量 (4, total_x, total_y)
@@ -18,16 +30,20 @@ contains
 
     subroutine lusgs_init()
         allocate(lusgs_spec(4, total_x, total_y))
+        allocate(lusgs_visc(4, total_x, total_y))
+        allocate(lusgs_nu(total_x, total_y))
         allocate(lusgs_diag(total_x, total_y))
         allocate(lusgs_res(4, total_x, total_y))
         allocate(lusgs_du(4, total_x, total_y))
         lusgs_spec = 0d0
+        lusgs_visc = 0d0
+        lusgs_nu   = 0d0
         lusgs_diag = 0d0
         lusgs_res  = 0d0
         lusgs_du   = 0d0
     end subroutine lusgs_init
 
-    ! 单元在法向 n 上的谱半径 |V·n| + a
+    ! 单元在法向 n 上的无黏谱半径 |V·n| + a
     subroutine lusgs_face_spec(x, y, nx, ny, spec)
         integer, intent(in) :: x, y
         real(8), intent(in) :: nx, ny
@@ -44,14 +60,31 @@ contains
         spec = abs(vn) + a
     end subroutine lusgs_face_spec
 
-    ! 组装积分残差、对角 D 和面谱半径，同时给出缩放残差
+    ! 组装积分残差、对角 D、面谱半径和面黏性系数，同时更新缩放残差
     subroutine lusgs_assemble(res)
         real(8), intent(out) :: res(4)
         integer :: x, y, e, jx, jy, i
         real(8) :: V, S, Ff(4), spec_i, spec_j, spec_f, p, d
+        real(8) :: visc_coef, nu_f, dn
+        real(8) :: dvec(2), nvec(2)
         real(8) :: sigma(4)
 
         res = 0d0
+        res_l2 = 0d0
+        res_count = 0
+        res_pos = 0
+
+        ! 单元黏性扩散系数 nu_eff = max(4/3, gamma/Pr) * mu/rho
+        if (visc_model /= VISC_OFF) then
+            do x = 1, total_x
+            do y = 1, total_y
+                lusgs_nu(x,y) = max(4d0/3d0, meshes(x,y)%gamma/Pr) * &
+                    mu_cell(x,y) / max(rho_cell(x,y), 1d-12)
+            end do
+            end do
+        else
+            lusgs_nu = 0d0
+        end if
 
         do x = 1, total_x
         do y = 1, total_y
@@ -63,60 +96,88 @@ contains
                 S = meshes(x,y)%r_edge(e) * meshes(x,y)%edge_len(e)
                 if (S <= 0d0) then
                     lusgs_spec(e,x,y) = 0d0
+                    lusgs_visc(e,x,y) = 0d0
                     cycle
                 end if
 
-                Ff = roe_flux(x, y, e)
+                ! 总通量 = 对流通量 - 黏性通量
+                Ff = roe_flux(x, y, e) - visc_flux(x, y, e)
                 lusgs_res(:,x,y) = lusgs_res(:,x,y) + S * Ff
 
-                call lusgs_face_spec(x, y, meshes(x,y)%ne(1,e), &
-                                     meshes(x,y)%ne(2,e), spec_i)
+                nvec = meshes(x,y)%ne(:,e)
+                call lusgs_face_spec(x, y, nvec(1), nvec(2), spec_i)
 
                 jx = x + nb(1,e)
                 jy = y + nb(2,e)
                 if (jx >= 1 .and. jx <= total_x .and. &
                     jy >= 1 .and. jy <= total_y) then
-                    call lusgs_face_spec(jx, jy, meshes(x,y)%ne(1,e), &
-                                         meshes(x,y)%ne(2,e), spec_j)
+                    call lusgs_face_spec(jx, jy, nvec(1), nvec(2), spec_j)
                     spec_f = max(spec_i, spec_j)
                     lusgs_diag(x,y) = lusgs_diag(x,y) + 0.5d0*S*spec_f
+                    dvec = meshes(jx,jy)%center - meshes(x,y)%center
+                    nu_f = 0.5d0*(lusgs_nu(x,y) + lusgs_nu(jx,jy))
                 else
                     ! 边界：没有邻居块，用全谱半径增强对角占优
                     spec_f = spec_i
                     lusgs_diag(x,y) = lusgs_diag(x,y) + S*spec_f
+                    dvec = meshes(x,y)%face_center(:,e)
+                    nu_f = lusgs_nu(x,y)
                 end if
                 lusgs_spec(e,x,y) = spec_f
+
+                ! 黏性对角/邻接系数: S * nu_eff / dn
+                dn = dot_product(dvec, nvec)
+                if (visc_model /= VISC_OFF .and. dn > 1d-14) then
+                    visc_coef = S * nu_f / dn
+                else
+                    visc_coef = 0d0
+                end if
+                lusgs_visc(e,x,y) = visc_coef
+                lusgs_diag(x,y) = lusgs_diag(x,y) + visc_coef
             end do
 
-            ! 轴对称几何源项（显式冻结）：s_3 = p/r
+            ! 无黏几何源项 p/r
             p = (meshes(x,y)%gamma - 1d0) * &
                 (meshes(x,y)%U(4) - 0.5d0*(meshes(x,y)%U(2)**2 + &
                  meshes(x,y)%U(3)**2)/meshes(x,y)%U(1))
             lusgs_res(3,x,y) = lusgs_res(3,x,y) - V*p/meshes(x,y)%center(2)
 
-            ! 缩放残差（只统计内部单元，和原代码一致）
+            ! 黏性几何源项 -tau_tt/r（visc_source 已含负号）
+            if (visc_model /= VISC_OFF) then
+                lusgs_res(:,x,y) = lusgs_res(:,x,y) - V*visc_source(x,y)
+            end if
+
+            ! 缩放残差（只统计内部单元）
             if (x > 1 .and. x < total_x .and. y > 1 .and. y < total_y) then
                 sigma = -lusgs_res(:,x,y) / V
+                res_count = res_count + 1
                 do i = 1, 4
                     d = abs(sigma(i)) * t_ref / U_ref(i)
-                    res(i) = max(res(i), d)
+                    res_l2(i) = res_l2(i) + d*d
+                    if (d > res(i)) then
+                        res(i) = d
+                        res_pos(i,1) = x
+                        res_pos(i,2) = y
+                    end if
                 end do
             end if
         end do
         end do
     end subroutine lusgs_assemble
 
-    ! 邻居块: 0.5 * S * (A_j·n - spec*I) * dU_j
+    ! 邻居块: 0.5*S*(A_j·n - spec*I)*dU_j - S*nu_eff/dn*dU_j
     subroutine lusgs_offdiag(x, y, e, jx, jy, out)
         integer, intent(in) :: x, y, e, jx, jy
         real(8), intent(out) :: out(4)
-        real(8) :: Aj(4,4), S, spec, n(2)
+        real(8) :: Aj(4,4), S, spec, visc, n(2), dUj(4)
 
         n = meshes(x,y)%ne(:,e)
         S = meshes(x,y)%r_edge(e) * meshes(x,y)%edge_len(e)
         spec = lusgs_spec(e,x,y)
+        visc = lusgs_visc(e,x,y)
+        dUj = lusgs_du(:,jx,jy)
         call euler_jac_n(meshes(jx,jy)%U, meshes(jx,jy)%gamma, n(1), n(2), Aj)
-        out = 0.5d0*S*(matmul(Aj, lusgs_du(:,jx,jy)) - spec*lusgs_du(:,jx,jy))
+        out = 0.5d0*S*(matmul(Aj, dUj) - spec*dUj) - visc*dUj
     end subroutine lusgs_offdiag
 
     ! 前扫 + 后扫

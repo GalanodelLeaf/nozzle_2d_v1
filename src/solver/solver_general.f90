@@ -17,6 +17,7 @@ module solver_general
     integer :: max_steps = 10000
     integer, parameter :: n_consec = 20       ! 连续满足阈值的步数
     real(8) :: cfl = 0.5d0
+    real(8) :: cfl_max = 5.0d0       ! CFL 爬升上限，可由 solver.conf 覆盖
 
     ! 初始场选项（黏性算例建议关闭壁面切向速度、开启径向平衡）
     logical :: init_wall_tangent = .true.

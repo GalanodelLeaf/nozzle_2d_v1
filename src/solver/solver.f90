@@ -66,7 +66,9 @@ program solver
         res = 0
         res_l2 = 0.0d0
         res_count = 0
-        cfl = min(20.0d0, 1.0d0 + 0.05d0*counter)
+        ! 从配置文件给定的 cfl 起步，逐步爬升到 cfl_max。
+        ! 轴对称轴线上 p/r 源项刚性较强，cfl 超过约 10 后轴线附近容易出现极限环。
+        cfl = min(cfl_max, cfl + 0.02d0)
         call visc_prepare
         call step_update_dt
         ! call step_update_dt

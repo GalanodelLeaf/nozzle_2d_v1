@@ -100,6 +100,9 @@ contains
             case ('cfl', 'CFL')
                 read(val, *, iostat=ios2) cfl
                 if (ios2 /= 0) call print_error("Bad cfl value: "//trim(val))
+            case ('cfl_max', 'CFL_MAX')
+                read(val, *, iostat=ios2) cfl_max
+                if (ios2 /= 0) call print_error("Bad cfl_max value: "//trim(val))
             case ('max_steps')
                 read(val, *, iostat=ios2) max_steps
                 if (ios2 /= 0) call print_error("Bad max_steps value: "//trim(val))
