@@ -175,7 +175,8 @@ contains
         write(12, *) "LOOKUP_TABLE default"
         do y = 1, total_y
             do x = 1, total_x
-                write(12, *) meshes(x,y)%U(1)
+                write(12, '(4(1pe12.4,1x))') meshes(x,y)%U(1), meshes(x,y)%U(2), &
+                                             meshes(x,y)%U(3), meshes(x,y)%U(4)
             end do
         end do
     end subroutine
