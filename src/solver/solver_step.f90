@@ -7,7 +7,7 @@ module solver_step
 
     implicit none
 
-    real(8), parameter :: cfl = 0.5d0
+    real(8) :: cfl = 1.0d0
     
 contains
 
