@@ -35,7 +35,7 @@ contains
         sigma(3) = sigma(3) + (meshes(x,y)%gamma - 1d0) * (meshes(x,y)%U(4) - 0.5 * &
                               (meshes(x,y)%U(2)**2 + meshes(x,y)%U(3)**2) / meshes(x,y)%U(1)) / meshes(x,y)%center(2)
         ! 前向欧拉法显式时间推进
-        meshes(x,y)%Unew = meshes(x,y)%U + dt * sigma
+        meshes(x,y)%Unew = meshes(x,y)%U + meshes(x,y)%dt_loc * sigma
         ! 残差更新
         if (x > 1 .and. x < total_x .and. y > 1 .and. y < total_y) then
             do i = 1, 4
@@ -58,7 +58,7 @@ contains
     subroutine step_update_dt()
         integer :: x, y
         real(8) :: rho, u, v, p, a, h, dt_loc
-        dt = huge(1d0)
+        ! dt = huge(1d0)
         do x = 1, total_x
             do y = 1, total_y
                 rho = meshes(x,y)%U(1)
@@ -69,7 +69,8 @@ contains
                 a   = sqrt(max(meshes(x,y)%gamma*p/rho, 1d-12))
                 h   = minval(meshes(x,y)%c_to_edge)
                 dt_loc = cfl * h / (sqrt(u*u+v*v) + a)
-                dt = min(dt, dt_loc)
+                ! dt = min(dt, dt_loc)
+                meshes(x,y)%dt_loc = dt_loc
             end do
         end do
     end subroutine

@@ -13,7 +13,7 @@ module solver_general
     real(8), parameter :: Ta = 300
 
     ! 计算控制参数
-    real(8) :: dt = 1d-10
+    ! real(8) :: dt = 1d-10
     real(8), parameter :: eps_abs = 1d-4
     integer, parameter :: max_steps = 10000
     integer, parameter :: n_consec = 20       ! 连续满足阈值的步数
@@ -44,6 +44,8 @@ module solver_general
         ! 守恒量
         real(8) :: U(4)           ! U = [rho, rho*u, rho*v, E]
         real(8) :: Unew(4)
+        ! 计算控制参数
+        real(8) :: dt_loc
     end type QuadMesh
 
     ! 边索引映射到邻居的相对方向向量
