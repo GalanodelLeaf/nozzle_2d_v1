@@ -6,6 +6,7 @@ program solver
     use solver_visc
     use solver_step
     use solver_init
+    use solver_lusgs
 
     implicit none
 
@@ -48,6 +49,7 @@ program solver
     call visc_init
     call sol_field_init
     call visc_prepare
+    call lusgs_init
 
     n_int = max(1, (total_x - 2) * (total_y - 2))
     n_bnd = max(1, total_x * total_y - n_int)
@@ -64,21 +66,26 @@ program solver
         res = 0
         res_l2 = 0.0d0
         res_count = 0
+        cfl = min(20.0d0, 1.0d0 + 0.05d0*counter)
         call visc_prepare
         call step_update_dt
-
-        do x = 1, total_x
-            do y = 1, total_y
-                flux = 0.0
-                do j = 1, 4
-                    ! 对流通量减去黏性通量：F_total = F_inv - F_visc
-                    flux(:,j) = roe_flux(x, y, j) - visc_flux(x, y, j)
-                end do
-                call step_explicit_test(x, y, flux(:,1), flux(:,2), flux(:,3), flux(:,4), res)
-            end do
-        end do
+        ! call step_update_dt
+        ! do x = 1, total_x
+        !     do y = 1, total_y
+        !         flux = 0.0
+        !         do j = 1, 4
+        !             ! 对流通量减去黏性通量：F_total = F_inv - F_visc
+        !             flux(:,j) = roe_flux(x, y, j) - visc_flux(x, y, j)
+        !         end do
+        !         call step_explicit_test(x, y, flux(:,1), flux(:,2), flux(:,3), flux(:,4), res)
+        !     end do
+        ! end do
+        ! res = 0        
+        ! CFL 逐步放大；不想 ramp 就删掉这一行、把 cfl 设成常数
+        call lusgs_assemble(res)
+        call lusgs_solve
+        call lusgs_update
         counter = counter + 1
-        call step_commit
 
         res_l2 = sqrt(res_l2 / real(max(res_count, 1), 8))
         if (trim(conv_norm) == 'l2') then
