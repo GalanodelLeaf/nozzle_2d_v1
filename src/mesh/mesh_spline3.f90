@@ -4,42 +4,43 @@ module mesh_spline3
 
     implicit none
 
+    ! 自然三次样条的二阶导数和区间长度，供 spline3_y 求值使用
+    real(8), allocatable::spl_m(:), spl_h(:)
+
 contains
 
     ! 三次样条曲线插值
     subroutine spline3_interpolat
         integer::i, j
         real(8)::x, t
-        real(8), dimension(:), allocatable::h
-        real(8), dimension(:), allocatable::m, du, dm, dl, b
+        real(8), dimension(:), allocatable::du, dm, dl, b
         type(Point)::new_p
         integer::n
 
         n = size(dp)
 
-        if (ni == 0) then
-            allocate(dpp(n))
-            dpp = dp
-            return
-        endif
-        
-        allocate(dpp(n + ni * (n - 1)))
-        allocate(h(n - 1))
-        allocate(m(n), du(n), dm(n), dl(n), b(n))
-
-        ! 构造样条线
+        ! 构造样条线（与 ni 无关，始终构造，供 spline3_y 使用）
+        if (allocated(spl_m)) deallocate(spl_m)
+        if (allocated(spl_h)) deallocate(spl_h)
+        allocate(spl_m(n), spl_h(n - 1))
         do i = 1, n - 1
-            h(i) = dp(i+1)%x - dp(i)%x
+            spl_h(i) = dp(i+1)%x - dp(i)%x
         enddo
+        if (any(spl_h <= 0.0)) then
+            write(*, '(a, 1x, a)') '[error]', '型面设计点的 x 坐标必须严格递增'
+            stop 1
+        endif
+
         ! 构造三对角矩阵方程
         ! 自然边界m1=0, mn=0
+        allocate(du(n), dm(n), dl(n), b(n))
         du(1) = 0.0
         dl(1) = 0.0
         dm(1) = 1.0
         do i = 2, n - 1
-            du(i) = h(i)
-            dl(i) = h(i - 1)
-            dm(i) = 2 * (h(i - 1) + h(i))
+            du(i) = spl_h(i)
+            dl(i) = spl_h(i - 1)
+            dm(i) = 2 * (spl_h(i - 1) + spl_h(i))
         enddo
         dm(n) = 1.0
         du(n) = 0.0
@@ -48,9 +49,18 @@ contains
         b(1) = 0.0
         b(n) = 0.0
         do i = 2, n - 1
-            b(i) = 6.0 * ((dp(i + 1)%y - dp(i)%y) / h(i) - (dp(i)%y - dp(i - 1)%y) / h(i - 1))
+            b(i) = 6.0 * ((dp(i + 1)%y - dp(i)%y) / spl_h(i) - (dp(i)%y - dp(i - 1)%y) / spl_h(i - 1))
         enddo
-        call mat_solve_diag3_thomas(n, du, dm, dl, b, m)
+        call mat_solve_diag3_thomas(n, du, dm, dl, b, spl_m)
+        deallocate(du, dm, dl, b)
+
+        if (ni == 0) then
+            allocate(dpp(n))
+            dpp = dp
+            return
+        endif
+
+        allocate(dpp(n + ni * (n - 1)))
         ! 插值
         do i = 1, n - 1 
             dpp((i - 1) * (ni + 1) + 1) = dp(i)
@@ -58,17 +68,53 @@ contains
                 t = real(j) / real(ni + 1)                              ! 局部参数 0~1
                 x = dp(i)%x + (dp(i+1)%x - dp(i)%x) * t                 ! 物理 x
                 new_p%x = x
-                new_p%y = m(i)   * (dp(i+1)%x - x)**3 / 6.0 / h(i) &
-                        + m(i+1) * (x - dp(i)%x)**3   / 6.0 / h(i) &
-                        + (dp(i)%y   - m(i)   * h(i)**2 / 6.0) * (dp(i+1)%x - x) / h(i) &
-                        + (dp(i+1)%y - m(i+1) * h(i)**2 / 6.0) * (x - dp(i)%x)   / h(i)
+                new_p%y = spl_m(i)   * (dp(i+1)%x - x)**3 / 6.0 / spl_h(i) &
+                        + spl_m(i+1) * (x - dp(i)%x)**3   / 6.0 / spl_h(i) &
+                        + (dp(i)%y   - spl_m(i)   * spl_h(i)**2 / 6.0) * (dp(i+1)%x - x) / spl_h(i) &
+                        + (dp(i+1)%y - spl_m(i+1) * spl_h(i)**2 / 6.0) * (x - dp(i)%x)   / spl_h(i)
                 dpp((i - 1) * (ni + 1) + 1 + j) = new_p
             enddo
         enddo
         dpp((n - 1) * (ni + 1) + 1) = dp(n)
-
-        deallocate(h, m, du, dm, dl, b)
     end subroutine spline3_interpolat
+
+    ! 在给定 x 处求样条值 y = S(x)
+    ! 网格壁面半径必须由同一个 x 求出来，不能按点号取 dpp(i)%y，
+    ! 否则设计点的疏密与网格 g1/g2 的分布不一致时，型面会被拉伸变形。
+    function spline3_y(x) result(y)
+        real(8), intent(in)::x
+        real(8)::y
+        real(8)::a, b, h
+        integer::i, k, k_hi, k_mid, n
+
+        n = size(dp)
+        if (x <= dp(1)%x) then
+            y = dp(1)%y
+            return
+        else if (x >= dp(n)%x) then
+            y = dp(n)%y
+            return
+        endif
+
+        ! 二分查找区间 i，使 dp(i)%x <= x <= dp(i+1)%x
+        k = 1
+        k_hi = n
+        do while (k_hi - k > 1)
+            k_mid = (k + k_hi) / 2
+            if (dp(k_mid)%x <= x) then
+                k = k_mid
+            else
+                k_hi = k_mid
+            endif
+        enddo
+        i = k
+
+        h = spl_h(i)
+        a = (dp(i+1)%x - x) / h
+        b = (x - dp(i)%x) / h
+        y = a * dp(i)%y + b * dp(i+1)%y &
+            + ((a**3 - a) * spl_m(i) + (b**3 - b) * spl_m(i+1)) * h * h / 6.0
+    end function spline3_y
 
     ! 使用Thomas方法求解三对角矩阵
     ! 要求主对角元素占优

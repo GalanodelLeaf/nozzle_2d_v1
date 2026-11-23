@@ -7,6 +7,7 @@ module mesh_hilgenstock
 
     type(MeshPoint), allocatable::mf(:)      ! mesh_field
     real(8)::max_dtheta = 10000
+    real(8)::x_throat = 0.0                  ! 喉部在设计点坐标中的 x（网格坐标约定喉部为 x=0）
 
 contains
 
@@ -15,6 +16,7 @@ contains
         character(len=*), intent(in)::path
 
         integer::i, ios = 1
+        integer::i_throat
         character(len=256) line
 
         open(11, file=path, status='old', action='read')
@@ -38,9 +40,23 @@ contains
 
         write(*, '(a,1x,a)') '[info]', '正在进行三次样条曲线插值'
         call spline3_interpolat
+
+        ! 网格坐标约定喉部为 x=0，喉部取型面点中半径最小者
+        i_throat = minloc(dp(:)%y, 1)
+        x_throat = dp(i_throat)%x
+
         n_xt = n_xt + ni * (n_xt - 1)
         nL = nL + ni * (nL - 1)
-        nR = nR + ni * (nR - 1)
+        ! nR 是喉部到出口的网格区间数：每个设计点区间被插值成 ni+1 段
+        nR = (ni + 1) * nR
+        write(*, '(a, 1x, a, 1x, i0, 1x, a, 1x, i0, 1x, a, 1x, f10.6)') &
+            '[info]', 'nL =', nL, ' nR =', nR, ' x_throat =', x_throat
+        if (n_xt /= nL + nR) then
+            write(*, '(a, 1x, a, 1x, i0, 1x, a, 1x, i0, 1x, a)') &
+                '[error]', 'nozzle.conf 中 nL + nR =', nL + nR, '与型面点数 n =', n_xt, '不一致'
+            write(*, '(a, 1x, a)') '[error]', '要求 nL + nR = 型面点数：nL 含喉部点，nR 是喉部之后到出口的区间数'
+            stop 1
+        endif
     end subroutine mesh_load_design_points
 
     ! 使用代数方法初始化网格，作为初始猜测值
@@ -49,6 +65,7 @@ contains
 
         type(MeshPoint)::temp_mesh
         integer::i, j
+        real(8)::y_wall
 
         write(*, '(a, 1x, a)') "[info]", "网格代数初始化"
         n_yt = nY
@@ -62,8 +79,11 @@ contains
                 temp_mesh%pt%x = LR * g1(1d0 * (i - nL) / nR)
             endif
             temp_mesh%xi = 1.0 * i
+            ! 壁面半径由样条在同一个 x 处求得，而不是按点号取 dpp(i)%y，
+            ! 否则设计点的疏密与 g1/g2 不一致时，型面会被拉伸变形
+            y_wall = spline3_y(temp_mesh%pt%x + x_throat)
             do j = 1, n_yt
-                temp_mesh%pt%y = dpp(i)%y * g3(1d0 * (j - 1d0) / (n_yt - 1d0))
+                temp_mesh%pt%y = y_wall * g3(1d0 * (j - 1d0) / (n_yt - 1d0))
                 temp_mesh%eta = 1.0 * j
                 temp_mesh%P = 0
                 temp_mesh%Q = 0
@@ -332,7 +352,7 @@ contains
         do j = 1, n_yt
             do i = 1, n_xt
                 idx = (i - 1) * n_yt + j
-                write(11, '(f12.8, 1x, f12.8, 1x, f12.8)')mf(idx)%pt%x, mf(idx)%pt%y, 0.0
+                write(11, '(f15.8, 1x, f15.8, 1x, f15.8)')mf(idx)%pt%x, mf(idx)%pt%y, 0.0
             enddo
         enddo
         close(11)

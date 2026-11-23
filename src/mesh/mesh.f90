@@ -55,6 +55,7 @@ program nozzle_2d_mesh_gen
 
     call mesh_load_design_points(trim(path_in) // '/nozzle.csv')
     call mesh_init
+    call mesh_output_vtk3(trim(path_out) // '/mesh_no_fix.vtk')
     call mesh_fix
 
     call mesh_output_vtk3(trim(path_out) // '/nozzle_mesh.vtk')
