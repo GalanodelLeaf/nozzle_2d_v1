@@ -9,14 +9,16 @@
 
 输出（``--outdir`` 目录下的 ``<prefix>_*.png``）：
 
-* ``<prefix>_fields.png``      Mach、压力、温度、密度、速度、径向速度云图
-* ``<prefix>_centerline.png``  近轴线上的 p、T、Mach、u 分布
-* ``<prefix>_wall.png``        壁面半径、壁面压力、壁面 Mach 分布
-* ``<prefix>_profiles.png``    若干轴向位置的径向剖面（Mach、压力）
+* ``<prefix>_fields.png``      Mach、静压、静温、密度、速度、径向速度云图
+* ``<prefix>_centerline.png``  近轴线上的静压、静温、Mach、u 分布
+* ``<prefix>_wall.png``        壁面半径、壁面静压、壁面 Mach 分布
+* ``<prefix>_profiles.png``    若干轴向位置的径向剖面（Mach、静压）
 * ``<prefix>_residuals.png``   收敛历史（需要 ``data.out.csv``）
 
-流场文件既可以是守恒量 ``data.out``，也可以是原始量
-``data.out.prim.csv``；残差历史默认与流场文件同名（``data.out.csv``）。
+流场文件既可以是原始量 ``data.out.prim.csv``，也可以是守恒量
+``data.out``；残差历史默认与流场文件同名（``data.out.csv``）。
+
+图中压力、温度都是**当地静压、静温**，不是总压、总温。
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from post_common import (
     read_residuals,
     read_solution,
     read_solver_conf,
+    solver_gas_properties,
 )
 
 
@@ -78,13 +81,13 @@ def plot_fields(sol, wall_x, wall_r, outdir, prefix, dpi):
     x, r = sol["x"], sol["r"]
     panels = [
         (sol["mach"], "Mach number", "viridis", False),
-        (sol["p"] / 1e5, "pressure [bar]", "plasma", False),
-        (sol["T"] / 1e3, "temperature [kK]", "inferno", False),
+        (sol["p"] / 1e5, "static pressure [bar]", "plasma", False),
+        (sol["T"] / 1e3, "static temperature [kK]", "inferno", False),
         (sol["rho"], r"density [kg/m$^3$]", "cividis", False),
         (sol["velmag"] / 1e3, r"speed $|V|$ [km/s]", "turbo", False),
         (sol["v"], r"radial velocity $v$ [m/s]", "coolwarm", True),
     ]
-    fig, axes = plt.subplots(2, 3, figsize=(15.0, 3.9))
+    fig, axes = plt.subplots(2, 3, figsize=(15.0, 3.9), layout="constrained")
     for ax, (val, label, cmap, symmetric) in zip(axes.ravel(), panels):
         if symmetric:
             limit = float(np.max(np.abs(val))) or 1.0
@@ -102,7 +105,6 @@ def plot_fields(sol, wall_x, wall_r, outdir, prefix, dpi):
         ax.set_title(label)
         fig.colorbar(sc, ax=ax, shrink=0.9, pad=0.02)
     fig.suptitle("nozzle 2D flow field")
-    fig.tight_layout()
     return _save(fig, outdir, prefix, "fields", dpi)
 
 
@@ -110,8 +112,8 @@ def plot_centerline(sol, x_throat, outdir, prefix, dpi):
     """近轴线（第一排单元）沿 x 的分布。"""
     x = sol["x"][0]
     series = [
-        (sol["p"][0] / 1e5, "pressure [bar]", "pressure"),
-        (sol["T"][0], "temperature [K]", "temperature"),
+        (sol["p"][0] / 1e5, "static pressure [bar]", "static pressure"),
+        (sol["T"][0], "static temperature [K]", "static temperature"),
         (sol["mach"][0], "Mach number", "mach"),
         (sol["u"][0] / 1e3, "axial velocity u [km/s]", "axial velocity"),
     ]
@@ -129,15 +131,15 @@ def plot_centerline(sol, x_throat, outdir, prefix, dpi):
 
 
 def plot_wall(sol, wall_x, wall_r, x_throat, outdir, prefix, dpi):
-    """壁面半径、壁面压力、壁面 Mach 沿 x 的分布。"""
+    """壁面半径、壁面静压、壁面 Mach 沿 x 的分布。"""
     fig, axes = plt.subplots(1, 3, figsize=(14.0, 3.8))
     axes[0].plot(wall_x, wall_r, color="C0", lw=1.4)
     axes[0].set_ylabel("wall radius R(x)")
     axes[0].set_title("nozzle contour")
 
     axes[1].plot(sol["x"][-1], sol["p"][-1] / 1e5, color="C3", lw=1.4)
-    axes[1].set_ylabel("wall pressure [bar]")
-    axes[1].set_title("wall pressure")
+    axes[1].set_ylabel("wall static pressure [bar]")
+    axes[1].set_title("wall static pressure")
 
     axes[2].plot(sol["x"][-1], sol["mach"][-1], color="C2", lw=1.4)
     axes[2].set_ylabel("wall Mach")
@@ -152,7 +154,7 @@ def plot_wall(sol, wall_x, wall_r, x_throat, outdir, prefix, dpi):
 
 
 def plot_profiles(sol, targets, outdir, prefix, dpi):
-    """给定轴向位置的径向剖面：Mach 与压力。"""
+    """给定轴向位置的径向剖面：Mach 与静压。"""
     x_axis = sol["x"][0]
     n = len(targets)
     fig, axes = plt.subplots(2, n, figsize=(3.4 * n, 6.0), squeeze=False)
@@ -162,7 +164,7 @@ def plot_profiles(sol, targets, outdir, prefix, dpi):
         axes[0, col].plot(sol["r"][:, i], sol["mach"][:, i], ".-", ms=2.5, lw=1.0)
         axes[0, col].set_ylabel("Mach")
         axes[1, col].plot(sol["r"][:, i], sol["p"][:, i] / 1e5, ".-", ms=2.5, lw=1.0)
-        axes[1, col].set_ylabel("pressure [bar]")
+        axes[1, col].set_ylabel("static pressure [bar]")
         axes[0, col].set_title("x = %.3f" % x_found)
         for row in range(2):
             axes[row, col].set_xlabel("r")
@@ -196,6 +198,7 @@ def plot_residuals(res, eps, outdir, prefix, dpi):
 
 
 def parse_args():
+    gamma_src, gas_r_src = solver_gas_properties()
     parser = argparse.ArgumentParser(
         description="直接读取求解器输出并绘制流场图",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -206,7 +209,7 @@ def parse_args():
     )
     parser.add_argument(
         "--data", default=None,
-        help="流场文件；缺省时自动选择 data/output/data.out 或 .prim.csv",
+        help="流场文件；缺省时自动选择 data/output/data.out.prim.csv 或 data.out",
     )
     parser.add_argument(
         "--residual", default=None,
@@ -217,9 +220,15 @@ def parse_args():
     )
     parser.add_argument("--prefix", default="nozzle", help="图片文件名前缀")
     parser.add_argument("--dpi", type=int, default=150, help="图片分辨率")
-    parser.add_argument("--gamma", type=float, default=GAMMA, help="比热比")
     parser.add_argument(
-        "--gas-r", type=float, default=GAS_R, help="气体常数 [J/(kg K)]"
+        "--gamma", type=float,
+        default=GAMMA if gamma_src is None else gamma_src,
+        help="比热比（默认跟随 src/solver/solver_init.f90 的 gam）",
+    )
+    parser.add_argument(
+        "--gas-r", type=float,
+        default=GAS_R if gas_r_src is None else gas_r_src,
+        help="气体常数 [J/(kg K)]（默认跟随 src/solver/solver_general.f90 的 R）",
     )
     parser.add_argument(
         "--profile-x", default="-2.0,0.0,3.0,6.0",
@@ -288,9 +297,12 @@ def run(args):
     print("[info] 网格: %s（%d x %d 节点）"
           % (args.mesh, mesh["nx"], mesh["ny"]))
     print("[info] 流场: %s（%s）" % (data_path, sol["source"]))
+    print("[info] 物性: gamma = %.4g, R = %.6g J/(kg K)（由守恒量换算静参数时使用）"
+          % (args.gamma, args.gas_r))
     print("[info] 喉部: x = %.4f, R = %.4f" % (x_throat, r_throat))
-    print("[info] 近轴线出口 Mach = %.3f，出口压力 = %.3f bar"
+    print("[info] 近轴线出口 Mach = %.3f，出口静压 = %.3f bar"
           % (sol["mach"][0, -1], sol["p"][0, -1] / 1e5))
+    print("[info] 图中压力/温度均为当地静参数（非总压/总温）。")
     print("[info] 共生成 %d 张图，目录: %s" % (len(figures), args.outdir))
 
 

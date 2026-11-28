@@ -11,9 +11,14 @@
 原始量 ``data.out.prim.csv``，按文件内容自动识别）。
 
 输出：一个 ``STRUCTURED_GRID`` 类型的 legacy VTK 文件，在 x-r 平面内
-（z=0）包含 density、pressure、temperature、mach、velocity、
-velocity_magnitude、sound_speed、total_energy 等场量，可直接用
-ParaView 打开。
+（z=0）包含 density、static_pressure、static_temperature、mach、
+velocity、velocity_magnitude、sound_speed、total_energy_density 等场量，
+可直接用 ParaView 打开。
+
+其中压力和温度都是**当地静压、静温**（不是总压、总温）；若输入是
+``data.out.prim.csv``，直接采用求解器写出的 p、T、mach，避免物性常数
+不一致带来的误差。``total_energy_density`` 是单位体积总能量（内能+动能），
+与总压、总温无关。
 
 默认场量写在单元中心（CELL_DATA，与求解器离散一致）；加
 ``--data-location point`` 则把单元值平均到节点（POINT_DATA），
@@ -34,6 +39,7 @@ from post_common import (
     pick_default_data,
     read_mesh,
     read_solution,
+    solver_gas_properties,
 )
 
 
@@ -41,12 +47,12 @@ def build_scalars(sol):
     """整理要写入 VTK 的标量场，返回有序 dict。"""
     return {
         "density": sol["rho"],
-        "pressure": sol["p"],
-        "temperature": sol["T"],
+        "static_pressure": sol["p"],
+        "static_temperature": sol["T"],
         "mach": sol["mach"],
         "velocity_magnitude": sol["velmag"],
         "sound_speed": sol["a"],
-        "total_energy": sol["E"],
+        "total_energy_density": sol["E"],
     }
 
 
@@ -124,6 +130,7 @@ def write_legacy_vtk(path, mesh, sol, data_location="cell"):
 
 
 def parse_args():
+    gamma_src, gas_r_src = solver_gas_properties()
     parser = argparse.ArgumentParser(
         description="把网格和流场整合为 ParaView 可读的 VTK 文件",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -134,7 +141,7 @@ def parse_args():
     )
     parser.add_argument(
         "--data", default=None,
-        help="流场文件；缺省时自动选择 data/output/data.out 或 .prim.csv",
+        help="流场文件；缺省时自动选择 data/output/data.out.prim.csv 或 data.out",
     )
     parser.add_argument(
         "--out", default="data/output/nozzle_solution.vtk",
@@ -144,9 +151,15 @@ def parse_args():
         "--data-location", choices=("cell", "point"), default="cell",
         help="场量写在单元中心 (cell) 或插值到节点 (point)",
     )
-    parser.add_argument("--gamma", type=float, default=GAMMA, help="比热比")
     parser.add_argument(
-        "--gas-r", type=float, default=GAS_R, help="气体常数 [J/(kg K)]"
+        "--gamma", type=float,
+        default=GAMMA if gamma_src is None else gamma_src,
+        help="比热比（默认跟随 src/solver/solver_init.f90 的 gam）",
+    )
+    parser.add_argument(
+        "--gas-r", type=float,
+        default=GAS_R if gas_r_src is None else gas_r_src,
+        help="气体常数 [J/(kg K)]（默认跟随 src/solver/solver_general.f90 的 R）",
     )
     return parser.parse_args()
 
@@ -168,11 +181,14 @@ def run(args):
     print("[info] 网格: %s（%d x %d 节点，%d x %d 单元，%s）"
           % (args.mesh, mesh["nx"], mesh["ny"], nxc, nyc, mesh["format"]))
     print("[info] 流场: %s（%s）" % (data_path, sol["source"]))
-    print("[info] 场量范围: Mach %.3g .. %.3g | p %.3g .. %.3g bar | "
-          "T %.1f .. %.1f K"
-          % (sol["mach"].min(), sol["mach"].max(),
-             sol["p"].min() / 1e5, sol["p"].max() / 1e5,
-             sol["T"].min(), sol["T"].max()))
+    print("[info] 物性: gamma = %.4g, R = %.6g J/(kg K)（由守恒量换算静参数时使用）"
+          % (args.gamma, args.gas_r))
+    print("[info] 场量范围: 静压 %.3g .. %.3g bar | 静温 %.1f .. %.1f K | "
+          "Mach %.3g .. %.3g"
+          % (sol["p"].min() / 1e5, sol["p"].max() / 1e5,
+             sol["T"].min(), sol["T"].max(),
+             sol["mach"].min(), sol["mach"].max()))
+    print("[info] 压力/温度均为当地静参数（非总压/总温）。")
     if np.any(sol["p"] <= 0.0):
         print("[警告] 存在非正压力单元，计算可能尚未收敛。")
     print("[info] 已写出 %s（%d 节点，%d 单元，%s 数据，%.1f MB）"
