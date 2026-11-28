@@ -21,11 +21,6 @@ contains
 
         select case (e)
         case (4)   ! 西：入口
-            ! p_f = pc
-            ! T_f = Tc
-            ! rho_f = p_f / (R * T_f)
-            ! u_f = u_c
-            ! v_f = 0.0
             gam = meshes(x,y)%gamma
             cp  = gam * R / (gam - 1.0d0)
             p0  = pc
@@ -78,6 +73,7 @@ contains
             else
                 p_f = pa
             end if
+            ! p_f = p_c
             T_f = T_c
             rho_f = rho_c
             u_f = u_c
@@ -92,9 +88,11 @@ contains
             p_f = p_c
             T_f = T_c
             rho_f = rho_c
-            vn = u_c * meshes(x,y)%ne(1,3) + v_c * meshes(x,y)%ne(2,3)
-            u_f = u_c - 2.0 * vn * meshes(x,y)%ne(1,3)
-            v_f = v_c - 2.0 * vn * meshes(x,y)%ne(2,3)
+            ! vn = u_c * meshes(x,y)%ne(1,3) + v_c * meshes(x,y)%ne(2,3)
+            ! u_f = u_c - 2.0 * vn * meshes(x,y)%ne(1,3)
+            ! v_f = v_c - 2.0 * vn * meshes(x,y)%ne(2,3)
+            u_f = 0
+            v_f = 0
         end select
 
         Uf(1) = rho_f
