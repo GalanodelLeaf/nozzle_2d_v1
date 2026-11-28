@@ -134,8 +134,8 @@ contains
         real(8), intent(inout) :: lam
         real(8), intent(in) :: laml, lamr, al, ar
         logical, intent(in) :: is_left
-        real(8) :: delta
-        delta = fix_delta * max(al,ar)
+        ! real(8) :: delta
+        ! delta = fix_delta * max(al,ar)
         ! Harten-Hyman型，需要真正在该面上实现跨声速
         if (laml < 0 .and. lamr > 0) then
             ! 左波修正
@@ -147,9 +147,9 @@ contains
             end if
             hh_trig = hh_trig + 1
         ! Harten型，即使左右都在声速同侧也有耗散作用
-        else if (abs(lam) < delta) then
-            lam = sign(0.5d0 * (lam*lam/delta + delta), lam)
-            h_trig = h_trig + 1
+        ! else if (abs(lam) < delta) then
+        !     lam = sign(0.5d0 * (lam*lam/delta + delta), lam)
+        !     h_trig = h_trig + 1
         end if
     end subroutine
     
