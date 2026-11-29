@@ -10,17 +10,22 @@
 ! 面梯度采用中心差分：法向导数由面两侧单元中心值之差得到，切向导数取两侧
 ! 单元中心梯度的平均；边界面上没有对侧单元，退化为单侧差分（壁面用无滑移、
 ! 绝热条件，轴线取零黏性通量）。
+!
+! 物性：mu 可为常数、Sutherland 公式或 mu(T) 数据表插值（solver_props），
+! 导热系数 k = mu*cp(T)/Pr，cp、cv 由热物性模型给出（常数 gamma 或 cp 表）。
 
 module solver_visc
 
     use solver_general
     use solver_bc
+    use solver_props
 
     implicit none
 
     integer, parameter :: VISC_OFF = 0
     integer, parameter :: VISC_CONST = 1
     integer, parameter :: VISC_SUTHERLAND = 2
+    integer, parameter :: VISC_TABLE = 3      ! mu(T) 由数据表插值
 
     ! 由 solver.conf 设置的控制参数
     integer :: visc_model = VISC_OFF
@@ -48,8 +53,8 @@ contains
         character(len=*), intent(in) :: path
         integer :: ios, ios2, unit
         character(len=256) :: line
-        character(len=64) :: key, val
-        logical :: exists
+        character(len=256) :: key, val
+        logical :: exists, handled
 
         inquire(file=path, exist=exists)
         if (.not. exists) then
@@ -71,8 +76,8 @@ contains
             if (line(1:1) == '#' .or. line(1:1) == '!') cycle
             key = ''
             val = ''
-            read(line, *, iostat=ios2) key, val
-            if (ios2 /= 0) cycle
+            call visc_split_line(line, key, val)
+            if (len_trim(key) == 0) cycle
             select case (trim(key))
             case ('viscosity', 'visc', 'model')
                 select case (trim(val))
@@ -82,6 +87,8 @@ contains
                     visc_model = VISC_CONST
                 case ('sutherland', 'suth', '2')
                     visc_model = VISC_SUTHERLAND
+                case ('table', 'tab', 'data', '3')
+                    visc_model = VISC_TABLE
                 case default
                     call print_error("Unknown viscosity model: "//trim(val))
                 end select
@@ -135,12 +142,14 @@ contains
             case ('init_radial_equilibrium', 'radial_equilibrium')
                 call visc_parse_logical(val, init_radial_equilibrium)
             case default
-                call print_info("Ignored config key: "//trim(key))
+                ! 热物性相关键（thermo/table_*/gamma 等）由 solver_props 解析
+                call prop_parse_config(key, val, handled)
+                if (.not. handled) call print_info("Ignored config key: "//trim(key))
             end select
         end do
         close(unit)
 
-        ! Re 数只对常数黏度模型有意义；Sutherland 模型直接由温度给黏度
+        ! Re 数只对常数黏度模型有意义；Sutherland 与 table 模型直接由温度给黏度
         if (Re_ref > 0.0d0 .and. visc_model == VISC_CONST) then
             mu_const = rho_ref * a_ref * 1.0d0 / Re_ref   ! L_ref = 1 m
         end if
@@ -149,6 +158,69 @@ contains
             Pr = 0.72d0
         end if
     end subroutine
+
+    ! 拆分 "key value"。
+    !
+    ! 不用列表输入（read(line,*) key, val）：列表输入把 '/' 当作值结束符，
+    ! 于是 "table_dir ./data/input" 会被截成 "."，路径类配置就错了。
+    ! 这里手动扫描：第一个空白前的部分为键，其余（去掉行尾注释与成对引号）为值。
+    subroutine visc_split_line(line, key, val)
+        character(len=*), intent(in) :: line
+        character(len=*), intent(out) :: key, val
+        character(len=256) :: buf
+        integer :: i, n, nend, k
+
+        buf = adjustl(line)
+        n = len_trim(buf)
+        key = ''
+        val = ''
+        if (n == 0) return
+
+        i = 1
+        do while (i <= n .and. (buf(i:i) == ' ' .or. buf(i:i) == achar(9)))
+            i = i + 1
+        end do
+        if (i > n) return
+        nend = i
+        do while (nend <= n .and. buf(nend:nend) /= ' ' .and. buf(nend:nend) /= achar(9))
+            nend = nend + 1
+        end do
+        key = buf(i:nend-1)
+
+        ! 值的起点：跳过键后面的空白
+        i = nend
+        do while (i <= n .and. (buf(i:i) == ' ' .or. buf(i:i) == achar(9)))
+            i = i + 1
+        end do
+        if (i > n) return
+
+        ! 去掉行尾注释：'#' 或 '!' 且其前一字符为空白
+        do k = i, n
+            if ((buf(k:k) == '#' .or. buf(k:k) == '!') .and. &
+                (k == i .or. buf(k-1:k-1) == ' ' .or. buf(k-1:k-1) == achar(9))) then
+                n = k - 1
+                exit
+            end if
+        end do
+        do while (n >= i .and. (buf(n:n) == ' ' .or. buf(n:n) == achar(9)))
+            n = n - 1
+        end do
+        if (n < i) return
+        val = buf(i:n)
+
+        ! 去掉成对引号，兼容 table_dir "./data/input" 这类写法
+        k = len_trim(val)
+        if (k >= 2) then
+            if ((val(1:1) == '"' .and. val(k:k) == '"') .or. &
+                (val(1:1) == "'" .and. val(k:k) == "'")) then
+                if (k == 2) then
+                    val = ''
+                else
+                    val = val(2:k-1)
+                end if
+            end if
+        end if
+    end subroutine visc_split_line
 
     subroutine visc_parse_logical(val, flag)
         character(len=*), intent(in) :: val
@@ -182,6 +254,10 @@ contains
         else if (visc_model == VISC_CONST) then
             write(msg, '(a,es12.4,a,f8.4)') &
                 "Viscosity: CONST mu = ", mu_const, " Pa s, Pr = ", Pr
+            call print_log(trim(msg))
+        else if (visc_model == VISC_TABLE) then
+            write(msg, '(a,f8.4)') &
+                "Viscosity: TABLE mu(T) interpolation, Pr = ", Pr
             call print_log(trim(msg))
         else
             write(msg, '(a,es12.4,a,f8.4,a,f8.4)') &
@@ -218,7 +294,8 @@ contains
                 T_cell(x,y) = T
                 mu = visc_mu(T)
                 mu_cell(x,y) = mu
-                k_cell(x,y) = mu * meshes(x,y)%gamma * R / (meshes(x,y)%gamma - 1.0d0) / Pr
+                ! 导热系数 k = mu cp(T)/Pr，cp 由热物性表（或常数 gamma）给出
+                k_cell(x,y) = mu * prop_cp(T) / Pr
             end do
         end do
 
@@ -279,7 +356,7 @@ contains
                 uR = 0.0d0
                 vR = 0.0d0
                 if (Twall > 0.0d0) then
-                    TR = Twall
+                    TR = prop_clamp_T(Twall)
                 else
                     TR = T_cell(x,y)
                 end if
@@ -296,7 +373,7 @@ contains
             case default
                 ! 入口/出口：用原边界条件给出的面状态
                 call bc_interpolat_face(x, y, e, Ubc)
-                call visc_prim_from_U(Ubc, meshes(x,y)%gamma, rho_b, u_b, v_b, p_b, T_b)
+                call visc_prim_from_U(Ubc, rho_b, u_b, v_b, p_b, T_b)
                 phiR(1) = u_b
                 phiR(2) = v_b
                 phiR(3) = T_b
@@ -310,7 +387,7 @@ contains
                 gface(i,:) = gavg(i,:) + ((phiR(i) - phiL(i)) / dn - dot_product(gavg(i,:), n)) * n
             end do
             mu_f = visc_mu(0.5d0*(T_cell(x,y) + T_b))
-            k_f = visc_k(mu_f, meshes(x,y)%gamma)
+            k_f = visc_k(mu_f, 0.5d0*(T_cell(x,y) + T_b))
             if (e == 3) then
                 ! 壁面速度取无滑移值，黏性功在壁面上为零
                 uf = 0.0d0
@@ -376,11 +453,12 @@ contains
         nu_eff = 0.0d0
         if (visc_model == VISC_OFF) return
         nu = mu_cell(x,y) / max(rho_cell(x,y), 1.0d-12)
-        alpha = k_cell(x,y) / max(rho_cell(x,y) * meshes(x,y)%gamma * R &
-              / (meshes(x,y)%gamma - 1.0d0), 1.0d-30)
+        ! 热扩散率 alpha = k/(rho cv)，cv = cp - R
+        alpha = k_cell(x,y) / max(rho_cell(x,y) * prop_cv(T_cell(x,y)), 1.0d-30)
         nu_eff = max(4.0d0/3.0d0 * nu, alpha)
     end function
 
+    ! 动力黏度：const / sutherland / table（mu(T) 表插值）
     function visc_mu(T) result(mu)
         real(8), intent(in) :: T
         real(8) :: mu, Ts
@@ -389,32 +467,31 @@ contains
             mu = mu_const
         else if (visc_model == VISC_SUTHERLAND) then
             mu = suth_mu0 * (Ts/suth_T0)**1.5d0 * (suth_T0 + suth_S) / (Ts + suth_S)
+        else if (visc_model == VISC_TABLE) then
+            mu = prop_mu(Ts)
         else
             mu = 0.0d0
         end if
     end function
 
-    function visc_k(mu, gamma) result(k)
-        real(8), intent(in) :: mu, gamma
-        real(8) :: k, cp
-        cp = gamma * R / (gamma - 1.0d0)
-        k = mu * cp / Pr
+    ! 导热系数 k = mu cp(T)/Pr
+    function visc_k(mu, T) result(k)
+        real(8), intent(in) :: mu, T
+        real(8) :: k
+        k = mu * prop_cp(T) / Pr
     end function
 
     subroutine visc_prim_cell(x, y, rho, u, v, p, T)
         integer, intent(in) :: x, y
         real(8), intent(out) :: rho, u, v, p, T
-        call visc_prim_from_U(meshes(x,y)%U, meshes(x,y)%gamma, rho, u, v, p, T)
+        call visc_prim_from_U(meshes(x,y)%U, rho, u, v, p, T)
     end subroutine
 
-    subroutine visc_prim_from_U(Ucons, gamma, rho, u, v, p, T)
-        real(8), intent(in) :: Ucons(4), gamma
+    subroutine visc_prim_from_U(Ucons, rho, u, v, p, T)
+        real(8), intent(in) :: Ucons(4)
         real(8), intent(out) :: rho, u, v, p, T
-        rho = max(Ucons(1), 1.0d-12)
-        u = Ucons(2) / rho
-        v = Ucons(3) / rho
-        p = max((gamma - 1.0d0) * (Ucons(4) - 0.5d0 * rho * (u*u + v*v)), 1.0d-12)
-        T = p / (rho * R)
+        real(8) :: a, H
+        call prop_prim(Ucons, rho, u, v, p, T, a, H)
     end subroutine
 
     ! 单元中心最小二乘梯度（与 MUSCL 的 LSQ 相同，但不加限制器）

@@ -2,8 +2,9 @@
 !   U = [rho, rho*u, E]，F = [rho*u, rho*u^2 + p, u*(E+p)]
 ! 其中 E = p/(gamma-1) + 0.5*rho*u^2。
 !
-! 守恒量/基本量的换算与 src/solver/solver_general.f90 中的 sol_solve_basic 一致，
-! 只是这里去掉二维的 v 分量，供 Sod 激波管验证程序使用。
+! 守恒量/基本量的换算与 src/solver/solver_props.f90 中的常数比热特例
+! （p = (gamma-1)(E - rho|V|^2/2)）一致，只是这里去掉二维的 v 分量，
+! 供 Sod 激波管验证程序使用。
 
 module sod_general
 

@@ -28,12 +28,16 @@ import os
 import numpy as np
 
 from post_common import (
+    DEFAULT_TABLE_DIR,
     GAMMA,
     GAS_R,
     check_alignment,
+    load_props_tables,
     pick_default_data,
     read_mesh,
     read_solution,
+    read_solver_conf,
+    resolve_thermo,
 )
 
 
@@ -146,7 +150,20 @@ def parse_args():
     )
     parser.add_argument("--gamma", type=float, default=GAMMA, help="比热比")
     parser.add_argument(
-        "--gas-r", type=float, default=GAS_R, help="气体常数 [J/(kg K)]"
+        "--gas-r", type=float, default=None,
+        help="气体常数 [J/(kg K)]；缺省时按热力学模型自动选取",
+    )
+    parser.add_argument(
+        "--thermo", choices=("auto", "const", "table"), default="auto",
+        help="热力学模型：auto 时读取 solver.conf 的 thermo 键",
+    )
+    parser.add_argument(
+        "--conf", default="data/input/solver.conf",
+        help="solver.conf，用于判断 thermo 与 table_dir",
+    )
+    parser.add_argument(
+        "--table-dir", default=None,
+        help="热物性表目录；缺省时读取 solver.conf 的 table_dir（否则 data/input）",
     )
     return parser.parse_args()
 
@@ -154,10 +171,18 @@ def parse_args():
 def run(args):
     data_path = args.data or pick_default_data()
 
+    conf = read_solver_conf(args.conf)
+    thermo = resolve_thermo(args.thermo, conf)
+    props = None
+    if thermo == "table":
+        table_dir = args.table_dir or conf.get("table_dir", DEFAULT_TABLE_DIR)
+        props = load_props_tables(table_dir)
+
     mesh = read_mesh(args.mesh)
     nxc, nyc = mesh["nx"] - 1, mesh["ny"] - 1
     sol = read_solution(
-        data_path, nxc, nyc, mesh=mesh, gamma=args.gamma, gas_r=args.gas_r
+        data_path, nxc, nyc, mesh=mesh, gamma=args.gamma, gas_r=args.gas_r,
+        thermo=thermo, props=props,
     )
     check_alignment(mesh, sol)
 

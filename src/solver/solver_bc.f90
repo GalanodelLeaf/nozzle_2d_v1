@@ -1,45 +1,46 @@
 module solver_bc
 
     use solver_general
+    use solver_props
 
     implicit none
     
 contains
 
+    ! 边界面状态：由内部单元状态按边界类型构造
+    !
+    ! 物性统一走 solver_props：等熵关系用 R/cp(T0) 作指数、总焓差用 h(T)，
+    ! 常数比热时退化为原来的 (gamma-1)/gamma 与 cp*(T0-T) 形式。
     subroutine bc_interpolat_face(x, y, e, Uf)
         integer, intent(in) :: x, y, e
         real(8), intent(out) :: Uf(4)
-        real(8) :: rho_c, u_c, v_c, p_c, E_c, T_c, cv
+        real(8) :: rho_c, u_c, v_c, p_c, T_c, a_c, H_c
         real(8) :: rho_f, u_f, v_f, p_f, T_f
-        real(8) :: H, a, vn
-        real(8) :: gam, cp, p0, T0, a_c, vn_c, spd_c, u_mag, nx, ny
+        real(8) :: spd_c
+        real(8) :: cp0, h0, p0, T0, vn_c, u_mag, nx, ny
 
-        call sol_solve_basic(meshes(x,y)%U, meshes(x,y)%gamma, &
-                            rho_c, u_c, v_c, p_c, E_c)
-        cv = R / (meshes(x,y)%gamma - 1.0)
-        T_c = p_c / (rho_c * R)
+        call prop_prim(meshes(x,y)%U, rho_c, u_c, v_c, p_c, T_c, a_c, H_c)
 
         select case (e)
         case (4)   ! 西：入口
-            gam = meshes(x,y)%gamma
-            cp  = gam * R / (gam - 1.0d0)
             p0  = pc
             T0  = Tc
+            cp0 = prop_cp(T0)
+            h0  = prop_h(T0)
             ! 面外法向（指向计算域外）
             nx = meshes(x,y)%ne(1,4)
             ny = meshes(x,y)%ne(2,4)
-            a_c   = sqrt(max(gam * p_c / rho_c, 1.0d-12))
             vn_c  = u_c*nx + v_c*ny                                 ! 外法向为正；流入为负
             spd_c = sqrt(u_c*u_c + v_c*v_c)
             if (vn_c < 0.0d0 .and. vn_c > -a_c) then
                 ! 亚声速流入
                 ! 静压零梯度（出射声波）
                 p_f = min(max(p_c, 1.0d-8*p0), 0.999999d0*p0)
-                ! 总温固定，等熵求静温、密度
-                T_f   = T0 * (p_f/p0)**((gam - 1.0d0)/gam)
+                ! 总温固定，等熵求静温、密度：T_f = T0 (p_f/p0)^(R/cp)
+                T_f   = prop_clamp_T(T0 * (p_f/p0)**(R/cp0))
                 rho_f = p_f / (R * T_f)
                 ! 总焓固定求速度大小
-                u_mag = sqrt(max(2.0d0*cp*(T0 - T_f), 0.0d0))
+                u_mag = sqrt(max(2.0d0*(h0 - prop_h(T_f)), 0.0d0))
                 ! 方向：从内部外推；若要纯轴向，改成 u_f=u_mag, v_f=0
                 if (spd_c > 1.0d-10) then
                     u_f = u_mag * u_c / spd_c
@@ -65,15 +66,12 @@ contains
             end if
         case (2)   ! 东：出口
             ! 压力是否外推取决于马赫数
-            H = meshes(x,y)%gamma * meshes(x,y)%U(4) / meshes(x,y)%U(1) - &
-                0.5 * (meshes(x,y)%gamma - 1) * (meshes(x,y)%U(2)**2 + meshes(x,y)%U(3)**2) / meshes(x,y)%U(1)**2
-            a = sqrt(max((meshes(x,y)%gamma - 1.0) * (H - 0.5 * ((meshes(x,y)%U(2)**2 + meshes(x,y)%U(3)**2) / meshes(x,y)%U(1)**2)), 1.0e-12))
-            if (sqrt(meshes(x,y)%U(2)**2 + meshes(x,y)%U(3)**2) > a) then
+            spd_c = sqrt(u_c*u_c + v_c*v_c)
+            if (spd_c > a_c) then
                 p_f = p_c
             else
                 p_f = pa
             end if
-            ! p_f = p_c
             T_f = T_c
             rho_f = rho_c
             u_f = u_c
@@ -88,17 +86,15 @@ contains
             p_f = p_c
             T_f = T_c
             rho_f = rho_c
-            ! vn = u_c * meshes(x,y)%ne(1,3) + v_c * meshes(x,y)%ne(2,3)
-            ! u_f = u_c - 2.0 * vn * meshes(x,y)%ne(1,3)
-            ! v_f = v_c - 2.0 * vn * meshes(x,y)%ne(2,3)
             u_f = 0
             v_f = 0
         end select
 
+        ! 面状态的守恒量：E = rho(e(T) + |V|²/2)
         Uf(1) = rho_f
         Uf(2) = rho_f * u_f
         Uf(3) = rho_f * v_f
-        Uf(4) = rho_f * (cv*T_f + 0.5*(u_f**2 + v_f**2))
+        Uf(4) = rho_f * (prop_e(T_f) + 0.5*(u_f**2 + v_f**2))
     end subroutine
     
 end module solver_bc

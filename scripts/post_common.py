@@ -36,8 +36,17 @@ import re
 
 import numpy as np
 
-GAMMA = 1.4          # 比热比，solver_init 中写死为 1.4
+GAMMA = 1.4          # 常数比热模型的比热比（solver.conf 的 gamma 键，默认 1.16）
 GAS_R = 284.0        # 气体常数 [J/(kg K)]，见 solver_general
+R_TABLE = 409.56     # 变比热模型的气体常数，与 solver_general.f90 的 R 一致
+
+# 组员生成的热物性表（两列：温度、物性值）
+PROP_TABLE_FILES = {
+    "mu": "transportData_fr_mu.txt",
+    "cp": "transportData_fr_cp.txt",
+    "gamma": "transportData_fr_gamma.txt",
+}
+DEFAULT_TABLE_DIR = "data/input"
 
 # solver 默认输出；后处理未显式给 --data 时按顺序查找
 DEFAULT_DATA_CANDIDATES = (
@@ -169,10 +178,90 @@ def cell_centers(mesh):
     return xc, yc
 
 
+def _read_two_column(path):
+    """读取两列数据表（跳过注释、文本表头与非数值行）。"""
+    xs, ys = [], []
+    with open(path, "r", errors="ignore") as f:
+        for line in f:
+            s = line.strip()
+            if not s or s[0] in "#!%":
+                continue
+            s = s.replace(",", " ").replace(";", " ").replace("\t", " ")
+            parts = s.split()
+            if len(parts) < 2:
+                continue
+            try:
+                x = float(parts[0])
+                y = float(parts[1])
+            except ValueError:
+                continue
+            xs.append(x)
+            ys.append(y)
+    x = np.asarray(xs, dtype=float)
+    y = np.asarray(ys, dtype=float)
+    if x.size < 2:
+        raise ValueError("物性表有效数据不足 2 行: %s" % path)
+    if np.any(np.diff(x) <= 0.0):
+        raise ValueError("物性表第一列（温度）不是单调递增: %s" % path)
+    return x, y
+
+
+def load_props_tables(table_dir=DEFAULT_TABLE_DIR, gas_r=R_TABLE):
+    """读取 mu(T)、cp(T)、gamma(T) 三张表，并按 solver_props 的方式构造 e(T)。
+
+    返回 dict：``T``、``cp``、``gamma``、``mu``（均为温度节点上的数组）、
+    ``e``（比内能，梯形积分，参考点 e(Tmin)=cv(Tmin)Tmin）、``R``、``table_dir``。
+    """
+    files = PROP_TABLE_FILES
+    T, cp = _read_two_column(os.path.join(table_dir, files["cp"]))
+    T_gam, gamma = _read_two_column(os.path.join(table_dir, files["gamma"]))
+    T_mu, mu = _read_two_column(os.path.join(table_dir, files["mu"]))
+    if T_gam.size != T.size or np.max(np.abs(T_gam - T)) > 1.0e-6 * max(np.abs(T).max(), 1.0):
+        raise ValueError("cp 表与 gamma 表的温度节点不一致，无法直接按同一套节点插值")
+    cv = cp - gas_r
+    if np.any(cv <= 0.0):
+        raise ValueError("cp 表给出的 cv = cp - R 非正，请检查 cp 的单位与 R 的取值")
+    e = cv[0] * T[0] + np.concatenate(
+        ([0.0], np.cumsum(0.5 * (cv[1:] + cv[:-1]) * np.diff(T)))
+    )
+    return {
+        "T": T,
+        "cp": cp,
+        "gamma": gamma,
+        "mu": mu,
+        "e": e,
+        "R": float(gas_r),
+        "table_dir": table_dir,
+    }
+
+
+def _table_pT(rho, u, v, E, props):
+    """守恒量 + 物性表 -> (p, T)：由比内能反查温度，p = rho R T。
+
+    与 solver_props 的 e(T) 保持一致：cp 在节点间线性，区间内 e 为二次式，
+    反查用解析求根而不是线性插值。
+    """
+    eint = E / rho - 0.5 * (u * u + v * v)
+    e_tab = props["e"]
+    T_tab = props["T"]
+    cp = props["cp"]
+    R = props["R"]
+    eint = np.clip(eint, e_tab[0], e_tab[-1])
+    i = np.clip(np.searchsorted(e_tab, eint, side="right") - 1, 0, e_tab.size - 2)
+    df = eint - e_tab[i]
+    f0 = cp[i] - R
+    s = (cp[i + 1] - cp[i]) / (T_tab[i + 1] - T_tab[i])
+    dT = 2.0 * df / (f0 + np.sqrt(np.maximum(f0 * f0 + 2.0 * s * df, 1.0e-30)))
+    T = T_tab[i] + dT
+    p = rho * R * T
+    return p, T
+
+
 # ---------------------------------------------------------------------------
 # 流场
 # ---------------------------------------------------------------------------
-def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=GAS_R):
+def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=None,
+                  thermo="const", props=None):
     """读取流场并统一为原始量。
 
     支持守恒量 ``data.out`` 与原始量 ``data.out.prim.csv``（按内容自动识别）。
@@ -185,8 +274,14 @@ def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=GAS_R)
         网格的轴向、径向单元数。
     mesh : dict, optional
         已读入的网格；用于在流场文件不含坐标时补齐单元中心，并检查对齐。
-    gamma, gas_r : float
-        比热比与气体常数。
+    gamma : float
+        常数比热模型的比热比。
+    gas_r : float, optional
+        气体常数。缺省时：变比热模型用物性表对应的 R，常数模型用 ``GAS_R``。
+    thermo : str
+        ``"const"``（量热完全气体）或 ``"table"``（cp/gamma 表插值）。
+    props : dict, optional
+        ``load_props_tables`` 的返回值；``thermo="table"`` 且未给出时自动读取。
 
     返回 dict，包含 (ny_cells, nx_cells) 数组：
     ``rho``、``u``、``v``、``p``、``T``、``a``、``mach``、``velmag``、``E``，
@@ -194,6 +289,13 @@ def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=GAS_R)
     """
     if not os.path.isfile(path):
         raise FileNotFoundError("找不到流场文件: %s" % path)
+    thermo = (thermo or "const").lower()
+    if thermo == "table" and props is None:
+        props = load_props_tables()
+    if thermo not in ("const", "table"):
+        raise ValueError("未知的热力学模型 %r（应为 const 或 table）" % thermo)
+    if gas_r is None:
+        gas_r = props["R"] if (thermo == "table" and props is not None) else GAS_R
     nx_cells = int(nx_cells)
     ny_cells = int(ny_cells)
     shape = (ny_cells, nx_cells)
@@ -206,6 +308,20 @@ def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=GAS_R)
 
     x = r = None
     source = ""
+    T_from_table = None
+
+    def conserved(arr):
+        """守恒量 -> rho, u, v, p（变比热时同时给出由 e 反查的 T）。"""
+        nonlocal T_from_table
+        rho = arr[:, 0]
+        u = arr[:, 1] / rho
+        v = arr[:, 2] / rho
+        E = arr[:, 3]
+        if thermo == "table":
+            p, T_from_table = _table_pT(rho, u, v, E, props)
+        else:
+            p = (gamma - 1.0) * (E - 0.5 * rho * (u * u + v * v))
+        return rho, u, v, p, E
 
     if header.upper().startswith("SCALARS"):
         arr = _load_numeric(path, skiprows=2)
@@ -214,7 +330,7 @@ def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=GAS_R)
                 "守恒量文件应每行 4 个数（rho, rho*u, rho*v, E），实际 %d 列: %s"
                 % (arr.shape[1], path)
             )
-        rho, u, v, p = _conserved_to_primitive(arr, gamma)
+        rho, u, v, p, E_in = conserved(arr)
         source = "守恒量 (rho, rho*u, rho*v, E)"
     else:
         delim = "," if "," in header else None
@@ -231,7 +347,7 @@ def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=GAS_R)
             # 没有表头：按列数猜测
             arr = _load_numeric(path)
             if arr.shape[1] == 4:
-                rho, u, v, p = _conserved_to_primitive(arr, gamma)
+                rho, u, v, p, E_in = conserved(arr)
                 source = "守恒量 (rho, rho*u, rho*v, E)"
             elif arr.shape[1] >= 8:
                 x, r, rho, u, v, p = (arr[:, k] for k in range(6))
@@ -298,14 +414,24 @@ def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=GAS_R)
         x, r = cell_centers(mesh)
 
     velmag = np.sqrt(u * u + v * v)
-    T = p / (rho * gas_r)
-    a = np.sqrt(np.maximum(gamma * p / rho, 1.0e-30))
+    if T_from_table is not None:
+        # 变比热：温度已由守恒量中的比内能反查得到
+        T = to2d(T_from_table, "T")
+    else:
+        T = p / (rho * gas_r)
+    if thermo == "table":
+        gam_loc = np.interp(T, props["T"], props["gamma"])
+        a = np.sqrt(np.maximum(gam_loc * gas_r * T, 1.0e-30))
+        E = rho * (np.interp(T, props["T"], props["e"]) + 0.5 * velmag * velmag)
+    else:
+        a = np.sqrt(np.maximum(gamma * p / rho, 1.0e-30))
+        E = p / (gamma - 1.0) + 0.5 * rho * velmag * velmag
     mach = velmag / a
-    E = p / (gamma - 1.0) + 0.5 * rho * velmag * velmag
 
     return {
         "path": path,
         "source": source,
+        "thermo": thermo,
         "nx": nx_cells,
         "ny": ny_cells,
         "x": x,
@@ -322,14 +448,17 @@ def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=GAS_R)
     }
 
 
-def _conserved_to_primitive(arr, gamma):
-    """守恒量 U=[rho, rho*u, rho*v, E] -> rho, u, v, p。"""
-    rho = arr[:, 0]
-    u = arr[:, 1] / rho
-    v = arr[:, 2] / rho
-    E = arr[:, 3]
-    p = (gamma - 1.0) * (E - 0.5 * rho * (u * u + v * v))
-    return rho, u, v, p
+def resolve_thermo(option, conf=None):
+    """把 ``auto`` 解析成 ``const`` 或 ``table``。
+
+    ``auto`` 时读取 solver.conf 的 ``thermo`` 键（缺省 const），
+    与求解器的物性模型保持一致。
+    """
+    opt = (option or "auto").lower()
+    if opt != "auto":
+        return "table" if opt in ("table", "tab", "variable", "real") else "const"
+    mode = str((conf or {}).get("thermo", "const")).lower()
+    return "table" if mode in ("table", "tab", "variable", "real") else "const"
 
 
 def _load_numeric(path, skiprows=0, delimiter=None):

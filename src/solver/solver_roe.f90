@@ -1,11 +1,17 @@
 
 ! Roe格式的对流通量密度计算
+!
+! 变比热时 Roe 平均只对 (rho, u, v, H) 取 Roe 平均，声速用
+!   a² = (gamma_face - 1)(H_ave - |V_ave|²/2)，gamma_face = (gamma_l + gamma_r)/2
+! 代替常数 gamma 的做法；左右声速 al、ar 与总焓 Hl、Hr 由 solver_props 给出。
+! 这样常数比热时与原来的公式完全一致，变比热时仍是标准的 Roe 型近似。
 
 module solver_roe
 
     use solver_general
     use solver_muscl
     use solver_bc
+    use solver_props
 
     implicit none
 
@@ -31,49 +37,47 @@ contains
         real(8) :: alpha(4)                                    ! 波强度
         real(8) :: Ul(4), Ur(4)
         real(8) :: Fl(4), Fr(4)
-        real(8) :: Wl(5), Wr(5)                                ! 基本物理量 W =[rho, u, v, p, E]
+        real(8) :: rho_l, u_l, v_l, p_l, T_l, rho_r, u_r, v_r, p_r, T_r
         real(8) :: ne(2), nt(2)                                ! 单位外法、切向量
-        real(8) :: sql, sqr
+        real(8) :: sql, sqr, gam_face
         integer :: i, nx, ny
+
         nx = x + nb(1,e)
         ny = y + nb(2,e)
         ! 更新左右守恒量和反解基本物理量
-        gammal = meshes(x,y)%gamma
         ! 判断边界。需要外推的单独计算
         if (nx < 1 .or. nx > total_x .or. ny < 1 .or. ny > total_y) then
             ! 边界边：左状态取 owner，右状态单独构造
-            gammar = gammal
             Ul = meshes(x,y)%U
             call bc_interpolat_face(x, y, e, Ur)
         else
-            gammar = meshes(nx,ny)%gamma
             call muscl_interpolat(x, y, nx, ny, Ul, Ur)
         end if
-        call sol_solve_basic(Ul, gammal, Wl(1), Wl(2), Wl(3), Wl(4), Wl(5))
-        call sol_solve_basic(Ur, gammar, Wr(1), Wr(2), Wr(3), Wr(4), Wr(5))
-        ! 规定从L指向R为正
+        ! 两侧原始量与声速、总焓（物性由 solver_props 统一给出）
+        call prop_prim(Ul, rho_l, u_l, v_l, p_l, T_l, al, Hl)
+        call prop_prim(Ur, rho_r, u_r, v_r, p_r, T_r, ar, Hr)
+        gammal = prop_gam(T_l)
+        gammar = prop_gam(T_r)
+        ! 表面法向与切向
         ne = meshes(x,y)%ne(:,e)
         nt(1) = ne(2)
         nt(2) = -ne(1)
-        vnl = dot_product(Ul(2:3) / Ul(1), ne)
-        vnr = dot_product(Ur(2:3) / Ur(1), ne)
-        vtl = dot_product(Ul(2:3) / Ul(1), nt)
-        vtr = dot_product(Ur(2:3) / Ur(1), nt)
-        Hl = gammal * Wl(5) / Wl(1) - 0.5 * (gammal - 1) * (Wl(2)**2 + Wl(3)**2)
-        Hr = gammar * Wr(5) / Wr(1) - 0.5 * (gammar - 1) * (Wr(2)**2 + Wr(3)**2)
-        al = sqrt(max((gammal - 1.0) * (Hl - 0.5 * (Wl(2)**2 + Wl(3)**2)), 1.0e-12))
-        ar = sqrt(max((gammar - 1.0) * (Hr - 0.5 * (Wr(2)**2 + Wr(3)**2)), 1.0e-12))
+        vnl = u_l*ne(1) + v_l*ne(2)
+        vnr = u_r*ne(1) + v_r*ne(2)
+        vtl = u_l*nt(1) + v_l*nt(2)
+        vtr = u_r*nt(1) + v_r*nt(2)
         ! 计算Roe平均值
-        sql = sqrt(Wl(1))
-        sqr = sqrt(Wr(1))
+        sql = sqrt(rho_l)
+        sqr = sqrt(rho_r)
         rho_ave = sql * sqr
         vn_ave = (vnl * sql + vnr * sqr) / (sql + sqr)
         vt_ave = (vtl * sql + vtr * sqr) / (sql + sqr)
         H_ave = (Hl * sql + Hr * sqr) / (sql + sqr)
-        vx_ave = (Wl(2) * sql + Wr(2) * sqr) / (sql + sqr)
-        vy_ave = (Wl(3) * sql + Wr(3) * sqr) / (sql + sqr)
+        vx_ave = (u_l * sql + u_r * sqr) / (sql + sqr)
+        vy_ave = (v_l * sql + v_r * sqr) / (sql + sqr)
         ! Roe 平均声速必须由 H_ave 和 Roe 平均速度计算，不能用左右声速加权平均
-        a_ave = sqrt(max((gammal - 1.0d0) * &
+        gam_face = 0.5d0*(gammal + gammar)
+        a_ave = sqrt(max((gam_face - 1.0d0) * &
                 (H_ave - 0.5d0*(vx_ave**2 + vy_ave**2)), 1.0d-12))
         ! 计算特征值
         lambda(1) = vn_ave - a_ave
@@ -81,19 +85,19 @@ contains
         lambda(3) = vn_ave
         lambda(4) = vn_ave + a_ave
         ! 计算波强度
-        alpha(1) = (Wr(4) - Wl(4) - rho_ave * a_ave * (vnr - vnl)) / (2.0 * a_ave**2)
-        alpha(2) = Wr(1) - Wl(1) - (Wr(4) - Wl(4)) / a_ave**2
+        alpha(1) = (p_r - p_l - rho_ave * a_ave * (vnr - vnl)) / (2.0 * a_ave**2)
+        alpha(2) = (rho_r - rho_l) - (p_r - p_l) / a_ave**2
         alpha(3) = rho_ave * (vtr - vtl)
-        alpha(4) = (Wr(4) - Wl(4) + rho_ave * a_ave * (vnr - vnl)) / (2.0 * a_ave**2)
+        alpha(4) = (p_r - p_l + rho_ave * a_ave * (vnr - vnl)) / (2.0 * a_ave**2)
         ! 计算物理通量
-        Fl(1) = Wl(1) * vnl
-        Fl(2) = Wl(1) * Wl(2) * vnl + Wl(4) * ne(1)
-        Fl(3) = Wl(1) * Wl(3) * vnl + Wl(4) * ne(2)
-        Fl(4) = vnl * (Wl(4) + Wl(5))
-        Fr(1) = Wr(1) * vnr
-        Fr(2) = Wr(1) * Wr(2) * vnr + Wr(4) * ne(1)
-        Fr(3) = Wr(1) * Wr(3) * vnr + Wr(4) * ne(2)
-        Fr(4) = vnr * (Wr(4) + Wr(5))
+        Fl(1) = rho_l * vnl
+        Fl(2) = rho_l * u_l * vnl + p_l * ne(1)
+        Fl(3) = rho_l * v_l * vnl + p_l * ne(2)
+        Fl(4) = vnl * rho_l * Hl
+        Fr(1) = rho_r * vnr
+        Fr(2) = rho_r * u_r * vnr + p_r * ne(1)
+        Fr(3) = rho_r * v_r * vnr + p_r * ne(2)
+        Fr(4) = vnr * rho_r * Hr
         ! 计算特征向量
         ! 左行波
         K(1,1) = 1.0
@@ -151,6 +155,6 @@ contains
         !     lam = sign(0.5d0 * (lam*lam/delta + delta), lam)
         !     h_trig = h_trig + 1
         end if
-    end subroutine
+    end subroutine roe_entropy_fix
     
 end module solver_roe

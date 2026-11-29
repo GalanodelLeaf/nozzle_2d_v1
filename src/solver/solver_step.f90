@@ -5,6 +5,7 @@ module solver_step
 
     use solver_general
     use solver_visc
+    use solver_props
 
     implicit none
 
@@ -31,8 +32,7 @@ contains
         sigma = sigma - meshes(x,y)%r_edge(4) * meshes(x,y)%edge_len(4) * flux4
         sigma = sigma / (meshes(x,y)%center(2) * meshes(x,y)%area)
         ! 压力的几何源项修正
-        sigma(3) = sigma(3) + (meshes(x,y)%gamma - 1d0) * (meshes(x,y)%U(4) - 0.5 * &
-                              (meshes(x,y)%U(2)**2 + meshes(x,y)%U(3)**2) / meshes(x,y)%U(1)) / meshes(x,y)%center(2)
+        sigma(3) = sigma(3) + prop_p_from_U(meshes(x,y)%U) / meshes(x,y)%center(2)
         ! 黏性项的轴对称几何源项 -tau_theta_theta/r
         if (visc_model /= VISC_OFF) sigma = sigma + visc_source(x, y)
         ! 前向欧拉法显式时间推进
@@ -64,16 +64,11 @@ contains
     ! 更新局部时间步长
     subroutine step_update_dt()
         integer :: x, y
-        real(8) :: rho, u, v, p, a, h, dt_loc, nu_eff
+        real(8) :: rho, u, v, p, T, a, h, dt_loc, nu_eff, Htot
         ! dt = huge(1d0)
         do x = 1, total_x
             do y = 1, total_y
-                rho = meshes(x,y)%U(1)
-                u   = meshes(x,y)%U(2)/rho
-                v   = meshes(x,y)%U(3)/rho
-                p   = (meshes(x,y)%gamma-1d0) * &
-                    (meshes(x,y)%U(4) - 0.5d0*rho*(u*u+v*v))
-                a   = sqrt(max(meshes(x,y)%gamma*p/rho, 1d-12))
+                call prop_prim(meshes(x,y)%U, rho, u, v, p, T, a, Htot)
                 h   = minval(meshes(x,y)%c_to_edge)
                 if (visc_model /= VISC_OFF) then
                     ! 对流通量与扩散通量的联合稳定条件

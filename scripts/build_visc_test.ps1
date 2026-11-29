@@ -15,6 +15,7 @@ New-Item -ItemType Directory -Force -Path $mods | Out-Null
 
 $files = @(
     "solver_general.f90",
+    "solver_props.f90",
     "solver_bc.f90",
     "solver_math.f90",
     "solver.muscl.f90",

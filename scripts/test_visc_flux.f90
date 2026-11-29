@@ -3,6 +3,7 @@ program test_visc_flux
     use solver_general
     use solver_muscl
     use solver_visc
+    use solver_props
 
     implicit none
 
@@ -20,6 +21,10 @@ program test_visc_flux
     mu_const = 1.0d-3
     Pr = 0.72d0
     Twall = -1.0d0
+    ! 本测试按 gamma = 1.4 的量热完全气体构造线性场，物性统一由 solver_props 给出
+    thermo_model = THERMO_CONST
+    gam_const = 1.4d0
+    call prop_init(need_mu_table=.false.)
     call visc_init
 
     n = meshes(x0,y0)%ne(:,e0)
@@ -32,8 +37,8 @@ program test_visc_flux
             v = 0.0d0
             T = 300.0d0 + G*(n(1)*xc + n(2)*yc)
             p = 1.0d0 * R * T
-            E = p/(1.4d0 - 1.0d0) + 0.5d0*(u*u + v*v)
-            meshes(x,y)%gamma = 1.4d0
+            ! rho = 1，E = rho*(cv T + |V|^2/2)，cv = R/(gamma-1)
+            E = R*T/(1.4d0 - 1.0d0) + 0.5d0*(u*u + v*v)
             meshes(x,y)%U = [1.0d0, u, v, E]
         end do
     end do
@@ -41,7 +46,7 @@ program test_visc_flux
 
     ! 该面法向恰好是速度/温度梯度的方向，因此面梯度应精确等于 n 和 G*n
     mu = mu_const
-    k = mu * 1.4d0*R/(1.4d0 - 1.0d0) / Pr
+    k = mu * prop_cp(T) / Pr
     divv = n(1)
     tau_xx = 2.0d0*mu*n(1) - (2.0d0/3.0d0)*mu*divv
     tau_rr = -(2.0d0/3.0d0)*mu*divv
@@ -80,7 +85,7 @@ program test_visc_flux
             v = S*yc
             T = 400.0d0
             p = 1.0d0 * R * T
-            E = p/(1.4d0 - 1.0d0) + 0.5d0*(u*u + v*v)
+            E = R*T/(1.4d0 - 1.0d0) + 0.5d0*(u*u + v*v)
             meshes(x,y)%U = [1.0d0, u, v, E]
         end do
     end do

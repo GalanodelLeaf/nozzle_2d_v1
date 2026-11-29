@@ -1,6 +1,7 @@
 module solver_init
 
     use solver_general
+    use solver_props
 
     implicit none
     
@@ -9,15 +10,19 @@ contains
     ! 物理场初始化：一维等熵喷管解 + 壁面切向径向速度 + 径向平衡压力修正。
     ! 这样既给出一维等熵的 p/rho/T/u，又让壁面附近尽量满足
     ! 无穿透（v = u*(r/R)*dR/dx）和径向动量平衡（dp/dr ≈ -rho*C）。
+    !
+    ! 一维等熵关系用 gamma_init（默认 1.16）给出的常数比热比，只作为初场；
+    ! 能量 E 由 solver_props 的 e(T) 组装，因此初始场在变比热模型下也是
+    ! 热力学一致的（p = rho R T）。
     subroutine sol_field_init()
         integer :: x, y, i_throat, it
         real(8), allocatable :: Rwall(:), xc(:), dRdx(:), d2Rdx2(:)
         real(8), allocatable :: Mx(:), p1(:), T1(:), rho1(:), u1(:), dudx(:)
         real(8) :: gam, Rstar, ar, M, p, rho, v, cs
-        real(8) :: coefA, coefB, K, rr, entropy, lo, hi, mid
+        real(8) :: coefA, coefB, K, rr, entropy, lo, hi, mid, T_init
         character(len=160) :: msg
 
-        gam = 1.16d0
+        gam = prop_gam_init()
 
         allocate(Rwall(total_x), xc(total_x), dRdx(total_x), d2Rdx2(total_x))
         allocate(Mx(total_x), p1(total_x), T1(total_x), rho1(total_x), u1(total_x), dudx(total_x))
@@ -122,11 +127,14 @@ contains
                 else
                     v = 0.0d0
                 end if
-                meshes(x,y)%gamma = gam
+                ! 由 p、rho 得温度（限制在物性表范围内），再用 e(T) 组装总能量，
+                ! 保证初场满足 p = rho R T
+                T_init = prop_clamp_T(p / max(rho*R, 1.0d-30))
+                rho = p / max(R*T_init, 1.0d-30)
                 meshes(x,y)%U(1) = rho
                 meshes(x,y)%U(2) = rho * u1(x)
                 meshes(x,y)%U(3) = rho * v
-                meshes(x,y)%U(4) = p/(gam - 1.0d0) + 0.5d0*rho*(u1(x)**2 + v*v)
+                meshes(x,y)%U(4) = prop_total_energy(rho, T_init, u1(x), v)
             end do
         end do
 

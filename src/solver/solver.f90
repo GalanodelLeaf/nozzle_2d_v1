@@ -1,12 +1,14 @@
 program solver
 
     use solver_general
+    use solver_props
     use solver_muscl
     use solver_roe
     use solver_visc
     use solver_step
     use solver_init
     use solver_lusgs
+    use solver_output
 
     implicit none
 
@@ -45,7 +47,10 @@ program solver
     call load_vtk_mesh_point(mesh_path)
     call load_mesh
     call muscl_assemble_M
+    ! visc_config 同时解析 solver.conf 中属于 solver_props 的键（thermo/table_*）
     call visc_config(config_path)
+    ! 加载热物性表：黏性模型选 table 时才需要 mu(T)
+    call prop_init(need_mu_table=(visc_model == VISC_TABLE))
     call visc_init
     call sol_field_init
     call visc_prepare

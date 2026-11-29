@@ -31,14 +31,17 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from post_common import (
+    DEFAULT_TABLE_DIR,
     GAMMA,
     GAS_R,
     guess_residual_path,
+    load_props_tables,
     pick_default_data,
     read_mesh,
     read_residuals,
     read_solution,
     read_solver_conf,
+    resolve_thermo,
 )
 
 
@@ -219,7 +222,16 @@ def parse_args():
     parser.add_argument("--dpi", type=int, default=150, help="图片分辨率")
     parser.add_argument("--gamma", type=float, default=GAMMA, help="比热比")
     parser.add_argument(
-        "--gas-r", type=float, default=GAS_R, help="气体常数 [J/(kg K)]"
+        "--gas-r", type=float, default=None,
+        help="气体常数 [J/(kg K)]；缺省时按热力学模型自动选取",
+    )
+    parser.add_argument(
+        "--thermo", choices=("auto", "const", "table"), default="auto",
+        help="热力学模型：auto 时读取 solver.conf 的 thermo 键",
+    )
+    parser.add_argument(
+        "--table-dir", default=None,
+        help="热物性表目录；缺省时读取 solver.conf 的 table_dir（否则 data/input）",
     )
     parser.add_argument(
         "--profile-x", default="-2.0,0.0,3.0,6.0",
@@ -248,9 +260,16 @@ def parse_targets(text):
 def run(args):
     data_path = args.data or pick_default_data()
     mesh = read_mesh(args.mesh)
+    conf = read_solver_conf(args.conf)
+    thermo = resolve_thermo(args.thermo, conf)
+    props = None
+    if thermo == "table":
+        table_dir = args.table_dir or conf.get("table_dir", DEFAULT_TABLE_DIR)
+        props = load_props_tables(table_dir)
     sol = read_solution(
         data_path, mesh["nx"] - 1, mesh["ny"] - 1,
         mesh=mesh, gamma=args.gamma, gas_r=args.gas_r,
+        thermo=thermo, props=props,
     )
     if sol["x"] is None or sol["r"] is None:
         raise ValueError(
@@ -275,7 +294,7 @@ def run(args):
     residual_path = args.residual or guess_residual_path(data_path)
     eps = args.eps
     if eps is None:
-        eps = read_solver_conf(args.conf).get("eps_abs")
+        eps = conf.get("eps_abs")
         eps = float(eps) if eps is not None else None
     if os.path.isfile(residual_path):
         figures.append(
@@ -288,6 +307,8 @@ def run(args):
     print("[info] 网格: %s（%d x %d 节点）"
           % (args.mesh, mesh["nx"], mesh["ny"]))
     print("[info] 流场: %s（%s）" % (data_path, sol["source"]))
+    print("[info] 热力学模型: %s"
+          % ("变比热（cp/gamma 表插值）" if thermo == "table" else "量热完全气体"))
     print("[info] 喉部: x = %.4f, R = %.4f" % (x_throat, r_throat))
     print("[info] 近轴线出口 Mach = %.3f，出口压力 = %.3f bar"
           % (sol["mach"][0, -1], sol["p"][0, -1] / 1e5))

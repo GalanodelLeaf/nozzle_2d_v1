@@ -5,7 +5,8 @@ module solver_general
 
     implicit none
 
-    ! 物性参数，可能之后会成为变量
+    ! 物性参数。气体常数 R = cp - cv 为常数；比热/黏度等温度相关物性
+    ! 统一由 solver_props 提供，这里只保留全求解器共用的常数。
     real(8), parameter :: R = 409.56
     real(8), parameter :: pc = 4d6
     real(8), parameter :: Tc = 3400
@@ -44,8 +45,6 @@ module solver_general
         real(8) :: area
         real(8) :: ne(2,4)        ! 边的外法向单位向量
         real(8) :: Minv(2,2)      ! 最小二乘计算所需的几何矩阵
-        ! 物性量
-        real(8) :: gamma
         ! 守恒量
         real(8) :: U(4)           ! U = [rho, rho*u, rho*v, E]
         real(8) :: Unew(4)
@@ -190,42 +189,6 @@ contains
                                              meshes(x,y)%U(3), meshes(x,y)%U(4)
             end do
         end do
-    end subroutine
-
-    ! 输出便于后处理的原始量 CSV
-    subroutine save_flow_csv(path)
-        character(len=*), intent(in) :: path
-        integer :: x, y
-        real(8) :: rho, u, v, p, T, E, a
-        call print_log("Flow CSV saved: "//trim(path))
-        open(14, file=path, status='replace', action='write')
-        write(14, '(a)') "x,r,rho,u,v,p,T,mach"
-        do y = 1, total_y
-            do x = 1, total_x
-                rho = meshes(x,y)%U(1)
-                u = meshes(x,y)%U(2) / rho
-                v = meshes(x,y)%U(3) / rho
-                E = meshes(x,y)%U(4)
-                p = (meshes(x,y)%gamma - 1.0d0) * (E - 0.5d0*rho*(u*u + v*v))
-                T = p / (rho * R)
-                a = sqrt(max(meshes(x,y)%gamma * p / rho, 1.0d-30))
-                write(14, '(1pe18.10,a,1pe18.10,a,1pe18.10,a,1pe18.10,a,1pe18.10,a,1pe18.10,a,1pe18.10,a,1pe18.10)') &
-                    meshes(x,y)%center(1), ",", meshes(x,y)%center(2), ",", &
-                    rho, ",", u, ",", v, ",", p, ",", T, ",", sqrt(u*u + v*v) / a
-            end do
-        end do
-        close(14)
-    end subroutine
-
-    ! 守恒量反解基本量
-    subroutine sol_solve_basic(U, gamma, rho, vx, vy, p, E)
-        real(8), intent(in) :: U(4), gamma
-        real(8), intent(out) :: rho, vx, vy, p, E
-        rho = U(1)
-        vx = U(2) / U(1)
-        vy = U(3) / U(1)
-        E = U(4)
-        p = (gamma - 1.0) * (E - 0.5 * rho * (vx**2 + vy**2))
     end subroutine
 
     ! 普通日志

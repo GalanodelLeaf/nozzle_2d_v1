@@ -183,7 +183,8 @@ $\Delta t=\mathrm{CFL}\,h/(|V|+a)$。
 | [`src/solver/solver_visc.f90`](../src/solver/solver_visc.f90) | 黏性系数、中心差分梯度、黏性通量、轴对称源项、扩散步长 |
 | [`src/solver/solver.f90`](../src/solver/solver.f90) | 读配置、每步 `visc_prepare`、`roe_flux - visc_flux`、残差 CSV、原始量 CSV |
 | [`src/solver/solver_step.f90`](../src/solver/solver_step.f90) | 黏性几何源项、联合时间步长 |
-| [`src/solver/solver_general.f90`](../src/solver/solver_general.f90) | 控制参数、残差位置/L2 统计、`save_flow_csv` |
+| [`src/solver/solver_general.f90`](../src/solver/solver_general.f90) | 控制参数、残差位置/L2 统计 |
+| [`src/solver/solver_output.f90`](../src/solver/solver_output.f90) | 原始量 CSV 输出（物性接口换算，见 `docs/thermo_tables.md`） |
 | [`src/solver/solver_init.f90`](../src/solver/solver_init.f90) | 初始场开关（壁面切向速度、径向平衡） |
 | [`scripts/test_visc_flux.f90`](../scripts/test_visc_flux.f90) | 线性场 + 轴对称源项单元测试 |
 | [`scripts/build_visc_test.ps1`](../scripts/build_visc_test.ps1) | 编译并运行单元测试 |
