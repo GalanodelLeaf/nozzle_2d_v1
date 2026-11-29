@@ -17,7 +17,7 @@ contains
         real(8) :: coefA, coefB, K, rr, entropy, lo, hi, mid
         character(len=160) :: msg
 
-        gam = 1.4d0
+        gam = 1.16d0
 
         allocate(Rwall(total_x), xc(total_x), dRdx(total_x), d2Rdx2(total_x))
         allocate(Mx(total_x), p1(total_x), T1(total_x), rho1(total_x), u1(total_x), dudx(total_x))

@@ -6,10 +6,10 @@ module solver_general
     implicit none
 
     ! 物性参数，可能之后会成为变量
-    real(8), parameter :: R = 284.0
-    real(8), parameter :: pc = 2e6
-    real(8), parameter :: Tc = 3000
-    real(8) :: pa = 1e5              ! 出口环境压力，可由 solver.conf 覆盖
+    real(8), parameter :: R = 409.56
+    real(8), parameter :: pc = 4d6
+    real(8), parameter :: Tc = 3400
+    real(8) :: pa = 101325d0              ! 出口环境压力，可由 solver.conf 覆盖
     real(8), parameter :: Ta = 300
 
     ! 计算控制参数（可由 data/input/solver.conf 覆盖）
