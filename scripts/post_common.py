@@ -19,9 +19,11 @@
 
 * 流场守恒量 ``data.out``：前两行是 ``SCALARS`` / ``LOOKUP_TABLE`` 头，
   之后每个单元一行 ``rho rho*u rho*v E``，单元顺序 i 快、j 慢。
+  ``E`` 是单位体积总能量；由它反算的是**静压**，再由状态方程得到**静温**。
 
 * 流场原始量 ``data.out.prim.csv``：表头 ``x,r,rho,u,v,p,T,mach``，
-  行顺序与 ``data.out`` 相同。
+  其中的 ``p``、``T``、``mach`` 都是求解器按当地（静）参数算出的
+  **静压、静温**和当地马赫数，行顺序与 ``data.out`` 相同。
 
 * 残差历史 ``data.out.csv``：表头 ``step,res_*``（最大残差）与
   ``l2_*``（全局 L2 残差）。
@@ -48,19 +50,51 @@ PROP_TABLE_FILES = {
 }
 DEFAULT_TABLE_DIR = "data/input"
 
-# solver 默认输出；后处理未显式给 --data 时按顺序查找
+# solver 默认输出；后处理未显式给 --data 时按顺序查找。
+# 优先用 .prim.csv：其中 p、T、mach 是求解器直接输出的静参数，
+# 不依赖后处理脚本里的比热比/气体常数。
 DEFAULT_DATA_CANDIDATES = (
-    "data/output/data.out",
     "data/output/data.out.prim.csv",
+    "data/output/data.out",
 )
 
 
 def pick_default_data():
-    """返回默认流场文件路径：优先守恒量 data.out，其次 data.out.prim.csv。"""
+    """返回默认流场文件路径：优先原始量 data.out.prim.csv，其次守恒量 data.out。"""
     for path in DEFAULT_DATA_CANDIDATES:
         if os.path.isfile(path):
             return path
     return DEFAULT_DATA_CANDIDATES[0]
+
+
+def solver_gas_properties(root="."):
+    """从 src/solver 源码读取求解器当前使用的比热比与气体常数。
+
+    求解器把 gamma 写在 solver_init.f90、R 写在 solver_general.f90。
+    后处理若用错物性，由守恒量 E 反算的静压、静温会整体偏离，
+    所以这里默认跟随求解器源码，而不是写死一份副本。
+    返回 ``(gamma, gas_r)``，读不到的分量返回 None。
+    """
+    gamma = _read_number(
+        os.path.join(root, "src", "solver", "solver_init.f90"),
+        r"^\s*gam\s*=\s*([-+0-9.eEdD]+)",
+    )
+    gas_r = _read_number(
+        os.path.join(root, "src", "solver", "solver_general.f90"),
+        r"^\s*real\(8\),\s*parameter\s*::\s*R\s*=\s*([-+0-9.eEdD]+)",
+    )
+    return gamma, gas_r
+
+
+def _read_number(path, pattern):
+    """从文本文件中提取第一个匹配的数字（支持 Fortran 的 1.0d0 写法）。"""
+    if not os.path.isfile(path):
+        return None
+    with open(path, "r", errors="ignore") as f:
+        match = re.search(pattern, f.read(), re.I | re.M)
+    if match is None:
+        return None
+    return float(match.group(1).replace("d", "e").replace("D", "e"))
 
 
 def guess_residual_path(data_path):
@@ -284,8 +318,12 @@ def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=None,
         ``load_props_tables`` 的返回值；``thermo="table"`` 且未给出时自动读取。
 
     返回 dict，包含 (ny_cells, nx_cells) 数组：
-    ``rho``、``u``、``v``、``p``、``T``、``a``、``mach``、``velmag``、``E``，
-    以及单元中心坐标 ``x``、``r``（若无法确定则为 None）和来源信息。
+    ``rho``、``u``、``v``、``p``（静压）、``T``（静温）、``a``（静声速）、
+    ``mach``、``velmag``、``E``（单位体积总能量），以及单元中心坐标
+    ``x``、``r``（若无法确定则为 None）和来源信息。
+
+    注意：``p``、``T`` 都是当地静参数，不是总压、总温。若输入是
+    ``data.out.prim.csv``，其中的 p、T、mach 直接采用求解器写出的值。
     """
     if not os.path.isfile(path):
         raise FileNotFoundError("找不到流场文件: %s" % path)
@@ -307,6 +345,7 @@ def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=None,
         raise ValueError("流场文件为空: %s" % path)
 
     x = r = None
+    T_file = mach_file = None
     source = ""
     T_from_table = None
 
@@ -350,7 +389,9 @@ def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=None,
                 rho, u, v, p, E_in = conserved(arr)
                 source = "守恒量 (rho, rho*u, rho*v, E)"
             elif arr.shape[1] >= 8:
-                x, r, rho, u, v, p = (arr[:, k] for k in range(6))
+                x, r, rho, u, v, p, T_file, mach_file = (
+                    arr[:, k] for k in range(8)
+                )
                 source = "原始量 (假定列序 x,r,rho,u,v,p,T,mach)"
             else:
                 raise ValueError(
@@ -369,6 +410,10 @@ def read_solution(path, nx_cells, ny_cells, mesh=None, gamma=GAMMA, gas_r=None,
                 x = arr[:, col["x"]]
             if "r" in col:
                 r = arr[:, col["r"]]
+            if "t" in col:
+                T_file = arr[:, col["t"]]
+            if "mach" in col:
+                mach_file = arr[:, col["mach"]]
             rho = arr[:, col["rho"]]
             u = arr[:, col["u"]]
             v = arr[:, col["v"]]
