@@ -8,20 +8,22 @@
 import csv
 import math
 
-rc = 0.050      # 扩张段入口半径（收敛段圆弧半径）
-L  = 0.080      # 扩张段长度
-Lh = 0.010      # 水平入口段长度
 rt = 0.03545      # 喉部半径
-xt = -0.00532734      # 喉部x坐标
+rc = 0.050      # 扩张段入口半径（收敛段圆弧半径）
+r1 = 2.5 * rt
+L  = math.sqrt((r1+rc)**2 - (r1+rt)**2)      # 扩张段长度
+Lh = 0.010      # 水平入口段长度
+
+xt = -0.00583581      # 喉部x坐标
 
 n = 90          # 收敛段分段数
 n_in = 10       # 水平入口段点数
 
 LL = xt - L
 
-nY = 100
-ni = 1
-limit = 12.0
+nY = 250
+ni = 0
+limit = 16.0
 omega = 0.8
 sigma = 1.0
 
@@ -37,7 +39,7 @@ with open(expansion_path, mode='r', encoding='utf-8') as file:
     csv_reader = csv.reader(file)
 
     # 喉部上游圆弧半径
-    r1 = (rt**2 - rc**2 + L**2) / 2.0 / (rc - rt)
+    # r1 = (rt**2 - rc**2 + L**2) / 2.0 / (rc - rt)
     # 上游圆弧和收敛段圆弧的转角
     theta = math.atan(L / (r1 + rt))
     dtheta = theta / n * 2.0

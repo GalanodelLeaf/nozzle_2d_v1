@@ -81,7 +81,8 @@ contains
             T_f = T_c
             rho_f = rho_c
             u_f = u_c
-            v_f = -v_c
+            ! v_f = -v_c
+            v_f = 0
         case (3)   ! 北：壁面
             p_f = p_c
             T_f = T_c
