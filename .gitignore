@@ -1,0 +1,14 @@
+build/
+
+data/output/sod
+data/output/*.out
+data/output/*.csv
+data/output/*.vtk
+data/output/*.xyz
+
+__pycache__/
+*.pyc
+*.pdf
+
+*.pptx
+*.docx
